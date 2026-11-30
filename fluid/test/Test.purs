@@ -21,6 +21,7 @@ import Test.Specs.LinkedInputs (linkedInputs_cases)
 import Test.Specs.LinkedOutputs (linkedOutputs_cases)
 import Test.Specs.Misc (misc_cases)
 import Test.Specs.Paragraph (paragraph_cases)
+import Test.Specs.Trace (traceTests)
 import Test.Benchmark.Util (logRow)
 import Test.Util (TestSuite, fluidSrcPaths)
 import Test.Util.Debug (timing)
@@ -48,7 +49,7 @@ filterSuite files cases makeSuite =
    second void <$> makeSuite (filter (\c -> c.file `elem` files) cases) (1 × false)
 
 allTests :: forall m. MonadProgram m => TestSuite m
-allTests = concat (benchmarks <#> asTestSuite) <> depSuite dep_cases <> linkingTests <> illFormedTests
+allTests = concat (benchmarks <#> asTestSuite) <> depSuite dep_cases <> linkingTests <> illFormedTests <> traceTests
 
 linkingTests :: forall m. MonadProgram m => TestSuite m
 linkingTests = linkedOutputsSuite linkedOutputs_cases <> linkedInputsSuite linkedInputs_cases
