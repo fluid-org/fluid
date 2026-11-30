@@ -137,6 +137,9 @@ traceSummary = case _ of
    Tr.ExprTrace trace -> case trace of
       Tr.Variable x -> "Variable " <> show x
       Tr.Literal literal -> "Literal " <> literalSummary literal
+      Tr.ImLiteral y -> "ImLiteral " <> show y <> "j"
+      Tr.Type τ -> "Type " <> prettyP τ
+      Tr.ModMember name x -> "ModMember " <> dottedName name <> "." <> x
       Tr.Binary op _ _ -> "Binary " <> binopSymbol op
       Tr.Unary op _ -> "Unary " <> unopSymbol op
       Tr.AndShort _ _ -> "AndShort"
@@ -157,7 +160,6 @@ traceSummary = case _ of
       Tr.ObjectConstructor name _ -> "ObjectConstructor " <> dottedName name
       Tr.Attribute x _ -> "Attribute " <> show x
       Tr.DocExpr _ -> "DocExpr"
-      Tr.ValueLeaf _ -> "ValueLeaf"
    Tr.AppTrace trace -> appSummary trace
    Tr.QualifierTrace trace -> case trace of
       Tr.GeneratorTrace _ _ -> "GeneratorTrace"

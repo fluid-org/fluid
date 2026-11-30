@@ -11,14 +11,17 @@ import Types as T
 import Util.Pair (Pair)
 
 data Trace v a
-   = ExprTrace (ExprTrace v a)
+   = ExprTrace (ExprTrace a)
    | AppTrace (AppTrace a)
    | QualifierTrace (QualifierTrace v a)
    | StmtTrace (StmtTrace a)
 
-data ExprTrace v a
+data ExprTrace a
    = Variable Var
    | Literal Literal
+   | ImLiteral Number
+   | Type T.Type
+   | ModMember Name Var
    | Binary Binop a a
    | Unary Unop a
    | AndShort a Expr
@@ -39,7 +42,6 @@ data ExprTrace v a
    | ObjectConstructor Name (List a)
    | Attribute Var a
    | DocExpr a
-   | ValueLeaf v
 
 data AppTrace a
    = Closure a (List a) (StmtTrace a)
@@ -77,7 +79,7 @@ data StmtTrace a
    | SeqFull (StmtTrace a) (StmtTrace a)
    | SeqReturned (StmtTrace a) Stmt
 
-derive instance Foldable (ExprTrace v)
+derive instance Foldable ExprTrace
 derive instance Foldable AppTrace
 derive instance Foldable (QualifierTrace v)
 derive instance Foldable StmtTrace
@@ -86,6 +88,3 @@ derive instance Foldable (Trace v)
 
 premises :: forall f a. Foldable f => f a -> List a
 premises = foldMap singleton
-
-valueTrace :: forall v a. v -> ExprTrace v a
-valueTrace = ValueLeaf

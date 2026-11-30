@@ -151,12 +151,12 @@ eval = { stmt, program }
       literal ℓ = Val unit (V.Lit ℓ) × construct (controlDep ps) Map.empty
 
       -- Value of an expression, before vertex is allocated
-      value :: Expr -> m (GVal s × Tr.ExprTrace (Raw Val) Position)
+      value :: Expr -> m (GVal s × Tr.ExprTrace Position)
       value = case _ of
          Var x -> pure (deliver ps (reuseAt (get x ρ)) × Tr.Variable x)
          Lit ℓ -> pure (literal ℓ × Tr.Literal ℓ)
-         Imaginary y -> untraced $ askClasses <#> \classes ->
-            object classes (controlDep ps) cComplex (literal (Float 0.0) : literal (Float y) : Nil)
+         Imaginary y -> askClasses <#> \classes ->
+            object classes (controlDep ps) cComplex (literal (Float 0.0) : literal (Float y) : Nil) × Tr.ImLiteral y
          Dictionary ees -> for ees (\(Pair e e') -> dictEntry ρ ps e e') <#> \kvs ->
             deliver ps (dictionary (controlDep ps) (kvs <#> \(pv × pv') -> reuseAt pv × reuseAt pv'))
                × Tr.DictLiteral (kvs <#> \(pv × pv') -> Pair (fst pv) (fst pv'))
@@ -218,7 +218,7 @@ eval = { stmt, program }
             index :: ValAt -> Int -> Int -> GVal s
             index pv k n = Val unit (V.Lit (Int n)) × construct (controlDep (singleton (fst (childAt (Element k) pv)))) Map.empty
          Lambda d -> pure (closure ps (restrict (fv d) ρ) empty d × Tr.Lambda d)
-         Type τ -> untraced $ pure (Val unit (V.Fun (V.Type τ)) × construct (controlDep ps) Map.empty)
+         Type τ -> pure ((Val unit (V.Fun (V.Type τ)) × construct (controlDep ps) Map.empty) × Tr.Type τ)
          Attribute e x -> do
             pv@(p × v) <- expr ρ ps e
             case v of
@@ -251,12 +251,12 @@ eval = { stmt, program }
                _, _ -> throw $ "Found " <> prettyP v <> ", expected list, tuple, str, dict or matrix"
             where
             -- Child u at index pv' of pv; qs are further control positions
-            subscript :: Set Position -> ValAt -> ValAt -> GVal s -> m (GVal s × Tr.ExprTrace (Raw Val) Position)
+            subscript :: Set Position -> ValAt -> ValAt -> GVal s -> m (GVal s × Tr.ExprTrace Position)
             subscript qs (p × _) pv' u = pure (deliver (singleton p ∪ qs ∪ positionsIn pv') u × Tr.Subscript p (fst pv'))
-         ModMember q x -> untraced do
+         ModMember q x -> do
             { modules } <- moduleStore
             pv <- withMsg "Module member" (lookup' x (definitely' (loadedEnv (get q modules))))
-            pure (deliver ps (reuseAt pv))
+            pure (deliver ps (reuseAt pv) × Tr.ModMember q x)
          App e es -> do
             pv <- expr ρ ps e
             pvs <- traverse (expr ρ ps) es
@@ -293,9 +293,6 @@ eval = { stmt, program }
       pv@((a × _) × _) <- newValue v
       addTrace a trace
       pure pv
-
-   untraced :: m (GVal s) -> m (GVal s × Tr.ExprTrace (Raw Val) Position)
-   untraced computation = computation <#> \v -> v × Tr.valueTrace (fst v)
 
    -- Positions of key e and value e'
    dictEntry :: EnvAt -> Set Position -> Expr -> Expr -> m (ValAt × ValAt)

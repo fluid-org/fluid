@@ -20,6 +20,7 @@ import Pretty (prettyP)
 import Pretty.Trace (renderTrace)
 import Test.Util (TestSuite, checkPretty)
 import Trace as Tr
+import Types as T
 import Util (check, (×))
 import Val (class MonadProgram, Val, moduleStore, valAt)
 
@@ -45,6 +46,33 @@ traceTests =
            Just (Tr.ExprTrace (Tr.App (Tr.Primitive _ _ (argument : Nil)))) ->
               checkAt ev argument "[1, 2]"
            _ -> failTrace ev "Expected primitive application with one argument"
+   , "trace/imaginary literal" × do
+        ev <- evaluate "2j\n" "2j"
+        case Map.lookup ev.out ev.g.traces of
+           Just trace@(Tr.ExprTrace (Tr.ImLiteral y)) -> do
+              check (y == 2.0) "Imaginary trace lost its literal coefficient"
+              check (List.null (Tr.premises trace)) "Imaginary literal introduced expression premises"
+           _ -> failTrace ev "Expected an explicit imaginary-literal rule"
+   , "trace/type value" × do
+        { inputs, classes } <- throwParseFailure (prepConfig "0\n")
+        ev <- evalProgram inputs classes (E.ExprStmt (E.Type (T.PrimitiveTy T.Int)))
+        checkPretty "int" (prettyP (valAt ev.g ev.out))
+        case Map.lookup ev.out ev.g.traces of
+           Just trace@(Tr.ExprTrace (Tr.Type τ)) -> do
+              check (τ == T.PrimitiveTy T.Int) "Type trace lost the evaluated type"
+              check (List.null (Tr.premises trace)) "Type value introduced expression premises"
+           _ -> failTrace ev "Expected an explicit type-value rule"
+   , "trace/module member" × do
+        ev <- evaluate "import math\nmath.floor(2.7)\n" "2"
+        case Map.lookup ev.out ev.g.traces of
+           Just (Tr.ExprTrace (Tr.App (Tr.Primitive _ fun (argument : Nil)))) -> do
+              checkAt ev argument "2.7"
+              case traceAt ev fun of
+                 Just trace@(Tr.ExprTrace (Tr.ModMember name member)) -> do
+                    check (name == pure "math" && member == "floor") "Module-member trace lost its qualified name"
+                    check (List.null (Tr.premises trace)) "Module lookup introduced expression premises"
+                 _ -> failTrace ev "Expected an explicit module-member rule for the applied function"
+           _ -> failTrace ev "Expected an application of a module member"
    , "trace/partial" × do
         ev <- evaluate (add <> "add(1)\n") "cl(1)"
         case Map.lookup ev.out ev.g.traces of
