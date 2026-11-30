@@ -10,12 +10,14 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.String (joinWith)
 import Data.Set as Set
+import Dict as Dict
 import Eval (Eval, eval, evalProgram)
+import DepGraph as G
 import Expr as E
 import File (withClasses)
 import Literal (Literal(..))
 import Module (prepConfig, throwParseFailure)
-import Path (Position)
+import Path (Vertex)
 import Pretty (prettyP)
 import Pretty.Trace (renderTrace)
 import Test.Util (TestSuite, checkPretty)
@@ -29,9 +31,10 @@ traceTests =
    [ "trace/closure" × do
         ev <- evaluate (add <> "add(1, 2)\n") "3"
         case Map.lookup ev.out ev.g.traces of
-           Just (Tr.ExprTrace (Tr.App (Tr.Closure _ (left : right : Nil) (Tr.Return body)))) -> do
+           Just (Tr.ExprTrace (Tr.App (Tr.Closure _ (left : right : Nil) bodyRef))) -> do
               checkAt ev left "1"
               checkAt ev right "2"
+              body <- returnBody ev bodyRef
               checkAt ev body "3"
               check
                  ( case traceAt ev body of
@@ -81,8 +84,9 @@ traceTests =
    , "trace/overapplication" × do
         ev <- evaluate overapplication "6"
         case Map.lookup ev.out ev.g.traces of
-           Just (Tr.ExprTrace (Tr.App (Tr.Closure intermediate (argument : Nil) (Tr.Return body)))) -> do
+           Just (Tr.ExprTrace (Tr.App (Tr.Closure intermediate (argument : Nil) bodyRef))) -> do
               checkAt ev argument "3"
+              body <- returnBody ev bodyRef
               checkAt ev body "6"
               case traceAt ev intermediate of
                  Just (Tr.AppTrace (Tr.Closure _ (consumed : Nil) _)) -> checkAt ev consumed "2"
@@ -91,15 +95,15 @@ traceTests =
    , "trace/documented expression" × do
         ev <- evaluate "@doc(this) (1 + 2)\n" "3"
         case Map.lookup ev.out ev.g.traces of
-           Just trace@(Tr.ExprTrace (Tr.DocExpr body@(bodyVertex × _))) -> do
+           Just trace@(Tr.ExprTrace (Tr.DocExpr body@(Tr.ValueRef (bodyVertex × _)))) -> do
               check (Tr.premises trace == List.singleton body) "DocExpr must have only its body as a premise"
               checkAt ev body "3"
               check (bodyVertex /= ev.out) "Documented value lost its wrapper vertex"
               case Map.lookup ev.out ev.g.docs of
                  Just docVertex -> do
-                    checkAt ev (docVertex × Nil) "3"
+                    checkAt ev (Tr.ValueRef (docVertex × Nil)) "3"
                     check
-                       ( case traceAt ev (docVertex × Nil) of
+                       ( case traceAt ev (Tr.ValueRef (docVertex × Nil)) of
                             Just (Tr.ExprTrace (Tr.Variable "this")) -> true
                             _ -> false
                        )
@@ -108,23 +112,59 @@ traceTests =
            _ -> failTrace ev "Expected documented-expression trace with its body premise"
    , "trace/conditional return" × checkBranch "2" "3" true
    , "trace/conditional fallthrough" × checkBranch "-1" "0" false
+   , "trace/repeated statement executions" × do
+        ev <- evaluate (add <> "[add(1, 2), add(1, 2)]\n") "[3, 3]"
+        case Map.lookup ev.out ev.g.traces of
+           Just (Tr.ExprTrace (Tr.ListLiteral (left : right : Nil))) ->
+              case traceAt ev left, traceAt ev right of
+                 Just (Tr.ExprTrace (Tr.App (Tr.Closure _ _ a))), Just (Tr.ExprTrace (Tr.App (Tr.Closure _ _ b))) -> do
+                    check (a /= b) "Repeated executions reused a statement vertex"
+                    bodyA <- returnBody ev a
+                    bodyB <- returnBody ev b
+                    checkAt ev bodyA "3"
+                    checkAt ev bodyB "3"
+                 _, _ -> failTrace ev "Expected references to both executed closure bodies"
+           _ -> failTrace ev "Expected two closure applications"
+   , "trace/top-level statements" × do
+        ev <- evaluate "x: int = 7\n0\n" "0"
+        let nodes = statementNodes ev (Tr.StmtRef ev.traceRoot)
+        check
+           ( any
+                ( case _ of
+                     Tr.Assign (E.PVar "x") _ -> true
+                     _ -> false
+                )
+                nodes
+           )
+           "Unused top-level assignment missing from the program trace"
+        check
+           ( any
+                ( case _ of
+                     Tr.ExprStmt value -> value == Tr.ValueRef (ev.out × Nil)
+                     _ -> false
+                )
+                nodes
+           )
+           "Final expression statement missing from the program trace"
    , "trace/premise order" × do
         let
-           trace = Tr.SeqFull (Tr.Assign (E.PVar "x") 1)
-              (Tr.IfTaken (List.fromFoldable [ 2, 2 ]) (Tr.Return 3))
-           stopped = Tr.SeqReturned (Tr.Return 1) (E.Return (E.Lit (Int 9)))
-        check (Tr.premises trace == List.fromFoldable [ 1, 2, 2, 3 ])
+           trace = Tr.IfTaken (List.fromFoldable [ 1, 1 ]) 2
+           stopped = Tr.SeqReturned 1 (E.Return (E.Lit (Int 9)))
+        check (Tr.premises trace == List.fromFoldable [ 1, 1, 2 ])
            "Statement folding changed premise order or removed repeated references"
         check (Tr.premises stopped == List.singleton 1) "Skipped syntax contributed trace premises"
    , "trace/statement allocations" × do
         { inputs, classes } <- throwParseFailure (prepConfig "0\n")
         { depGraph } <- moduleStore
-        for_ statementCases \(statement × count) -> do
+        for_ statementCases \(statement × (valueCount × stmtCount)) -> do
            (_ × graph) <- withClasses classes (runStateT (eval.stmt inputs Set.empty statement) depGraph)
-           check (graph.size == depGraph.size + count)
-              ("Statement changed upstream vertex allocation: " <> prettyP statement)
-           check (Map.size graph.vals == graph.size && Map.size graph.edges == graph.size)
-              "Trace allocated a vertex without a value or dependence"
+           check (Map.size graph.vals == Map.size depGraph.vals + valueCount)
+              ("Statement changed value allocation: " <> prettyP statement)
+           check (graph.size == depGraph.size + valueCount + stmtCount)
+              ("Expected one additional vertex per executed statement: " <> prettyP statement)
+           check (statementCount graph.traces == statementCount depGraph.traces + stmtCount)
+              "Statement executions did not get distinct trace records"
+           check (Map.size graph.edges == Map.size graph.vals) "Value vertices lost their dependencies"
    ]
    where
    add = "def add(x: int, y: int) -> int:\n   return x + y\n"
@@ -145,14 +185,23 @@ traceTests =
       , ""
       ]
    statementCases =
-      [ E.Pass × 0
-      , E.Declare "x" × 0
-      , E.Seq E.Pass E.Pass × 0
-      , E.Assign (E.PVar "x") (E.Lit (Int 3)) × 1
-      , E.Return (E.Lit (Int 3)) × 2
-      , E.Seq E.Pass (E.Return (E.Lit (Int 3))) × 3
-      , E.Seq E.Pass (E.Seq E.Pass (E.Return (E.Lit (Int 3)))) × 3
-      , E.Seq (E.Seq E.Pass (E.Return (E.Lit (Int 3)))) E.Pass × 4
+      [ E.Pass × (0 × 1)
+      , E.Declare "x" × (0 × 1)
+      , E.Seq E.Pass E.Pass × (0 × 3)
+      , E.Assign (E.PVar "x") (E.Lit (Int 3)) × (1 × 1)
+      , E.ExprStmt (E.Lit (Int 3)) × (1 × 1)
+      , E.Assert (E.Lit (Bool true)) Nothing × (1 × 1)
+      , E.DefRegion (Dict.fromFoldable []) × (0 × 1)
+      , E.Dataclass (pure "C") × (1 × 1)
+      , E.TypeAlias "A" Nil (T.PrimitiveTy T.Int) × (1 × 1)
+      , E.If (pure (E.Branch (E.Lit (Bool true)) E.Pass)) Nothing × (1 × 2)
+      , E.If (pure (E.Branch (E.Lit (Bool false)) E.Pass)) Nothing × (1 × 1)
+      , E.Match (E.Lit (Int 3)) (pure (E.PLit (Int 3) × E.Pass)) × (1 × 2)
+      , E.Match (E.Lit (Int 3)) (pure (E.PLit (Int 4) × E.Pass)) × (1 × 1)
+      , E.Return (E.Lit (Int 3)) × (2 × 1)
+      , E.Seq E.Pass (E.Return (E.Lit (Int 3))) × (3 × 3)
+      , E.Seq E.Pass (E.Seq E.Pass (E.Return (E.Lit (Int 3)))) × (3 × 5)
+      , E.Seq (E.Seq E.Pass (E.Return (E.Lit (Int 3)))) E.Pass × (4 × 4)
       ]
 
    evaluate :: String -> String -> m Eval
@@ -160,16 +209,35 @@ traceTests =
       { e, inputs, classes } <- throwParseFailure (prepConfig source)
       ev <- evalProgram inputs classes e
       checkPretty expected (prettyP (valAt ev.g ev.out))
-      check (Map.size ev.g.vals == ev.g.size && Map.size ev.g.edges == ev.g.size)
-         "Trace allocated a vertex without a value or dependence"
-      for_ (Map.keys ev.g.traces) \a ->
-         check (Map.member a ev.g.vals) "Trace recorded against a nonexistent value vertex"
+      check (Map.size ev.g.vals + statementCount ev.g.traces == ev.g.size)
+         "Allocated vertices disagree with value and statement records"
+      check (Map.size ev.g.edges == Map.size ev.g.vals) "Value vertices lost their dependencies"
+      for_ (Map.toUnfoldable ev.g.traces :: List _) \(a × trace) -> do
+         case trace of
+            Tr.StmtTrace _ -> check (not (Map.member a ev.g.vals) && not (Map.member a ev.g.edges))
+               "Statement vertex acquired a value label or dependency edge"
+            _ -> check (Map.member a ev.g.vals) "Expression trace has no value label"
+         for_ (Tr.premises trace) case _ of
+            Tr.ValueRef (b × _) -> check (Map.member b ev.g.vals) "Value premise has no value label"
+            Tr.StmtRef b -> check
+               ( case Map.lookup b ev.g.traces of
+                    Just (Tr.StmtTrace _) -> true
+                    _ -> false
+               )
+               "Statement premise does not refer to a statement record"
       pure ev
 
-   checkAt :: Eval -> Position -> String -> m Unit
-   checkAt ev (a × path) expected = do
+   checkAt :: Eval -> Tr.TraceRef -> String -> m Unit
+   checkAt ev (Tr.ValueRef (a × path)) expected = do
       check (List.null path) "Expected an expression-result root"
       checkPretty expected (prettyP (valAt ev.g a))
+
+   checkAt ev (Tr.StmtRef _) _ = failTrace ev "Expected a value reference"
+
+   returnBody :: Eval -> Tr.TraceRef -> m Tr.TraceRef
+   returnBody ev ref = case traceAt ev ref of
+      Just (Tr.StmtTrace (Tr.Return value)) -> pure value
+      _ -> failTrace ev "Expected reference to a return statement" $> ref
 
    failTrace :: Eval -> String -> m Unit
    failTrace ev message = check false (message <> "\n" <> renderTrace ev)
@@ -179,7 +247,7 @@ traceTests =
       ev <- evaluate (choose <> "choose(" <> argument <> ")\n") expected
       case Map.lookup ev.out ev.g.traces of
          Just (Tr.ExprTrace (Tr.App (Tr.Closure _ _ body))) -> do
-            let nodes = statementNodes body
+            let nodes = statementNodes ev body
             case
                List.find
                   ( case _ of
@@ -189,7 +257,7 @@ traceTests =
                   nodes
                of
                Just (Tr.Assign _ value) -> checkAt ev value expected
-               _ -> failTrace ev "Assignment missing from nested statement trace"
+               _ -> failTrace ev "Assignment missing from statement trace"
             if taken then do
                case
                   List.find
@@ -199,10 +267,11 @@ traceTests =
                      )
                      nodes
                   of
-                  Just (Tr.IfTaken (condition : Nil) (Tr.Return value)) -> do
+                  Just (Tr.IfTaken (condition : Nil) branch) -> do
                      checkAt ev condition "True"
+                     value <- returnBody ev branch
                      checkAt ev value expected
-                  _ -> failTrace ev "Expected selected branch with a nested return"
+                  _ -> failTrace ev "Expected selected branch with a return reference"
                check
                   ( any
                        ( case _ of
@@ -234,17 +303,17 @@ traceTests =
                        )
                   )
                   "Fallthrough incorrectly recorded an early return"
-         _ -> failTrace ev "Expected closure body containing nested statement traces"
+         _ -> failTrace ev "Expected closure body containing statement traces"
 
-traceAt :: Eval -> Position -> Maybe (Tr.Trace (Val Unit) Position)
-traceAt ev (a × path)
-   | List.null path = Map.lookup a ev.g.traces
-   | otherwise = Nothing
+traceAt :: Eval -> Tr.TraceRef -> Maybe (Tr.Trace (Val Unit) Tr.TraceRef)
+traceAt ev = G.traceAt ev.g
 
-statementNodes :: forall a. Tr.StmtTrace a -> List (Tr.StmtTrace a)
-statementNodes trace = trace : case trace of
-   Tr.IfTaken _ branch -> statementNodes branch
-   Tr.MatchTaken _ _ branch -> statementNodes branch
-   Tr.SeqFull first second -> statementNodes first <> statementNodes second
-   Tr.SeqReturned first _ -> statementNodes first
+statementNodes :: Eval -> Tr.TraceRef -> List (Tr.StmtTrace Tr.TraceRef)
+statementNodes ev ref = case traceAt ev ref of
+   Just (Tr.StmtTrace trace) -> trace : (Tr.premises trace >>= statementNodes ev)
    _ -> Nil
+
+statementCount :: forall v a. Map.Map Vertex (Tr.Trace v a) -> Int
+statementCount = Map.size <<< Map.filter case _ of
+   Tr.StmtTrace _ -> true
+   _ -> false

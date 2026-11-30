@@ -14,10 +14,11 @@ import Data.Set as Set
 import Data.String (joinWith)
 import Data.String.CodePoints as String
 import Eval (Eval)
+import DepGraph (traceAt)
 import Dict as Dict
 import Literal as Literal
 import Operator (binopSymbol, unopSymbol)
-import Path (Path, Position, Step(..), Vertex(..), ε)
+import Path (Path, Position, Step(..), Vertex(..))
 import Pretty (prettyP)
 import Trace as Tr
 import Util (type (×), (×))
@@ -28,35 +29,44 @@ import Val (DictRep(..), Env(..), ForeignOp(..), MatrixRep(..), Val(..), child)
 import Val as V
 
 data TraceNode
-   = At String Position
+   = At String Tr.TraceRef
    | Branch String (List TraceNode)
 
 type TreePosition = { linePrefix :: String, childPrefix :: String }
 
 renderTrace :: Eval -> String
-renderTrace { g, out } = joinWith "\n" (Array.fromFoldable (List.reverse lines))
+renderTrace { g, traceRoot } = joinWith "\n" (Array.fromFoldable (List.reverse lines))
    where
-   lines = render Set.empty (({ linePrefix: "", childPrefix: "" } × At "" (out × ε)) : Nil) Nil
+   lines = render Set.empty (({ linePrefix: "", childPrefix: "" } × At "" (Tr.StmtRef traceRoot)) : Nil) Nil
 
-   render :: Set.Set Position -> List (TreePosition × TraceNode) -> List String -> List String
+   render :: Set.Set Tr.TraceRef -> List (TreePosition × TraceNode) -> List String -> List String
    render seen pending output = case pending of
       Nil -> output
       (position × Branch label children) : rest ->
          render seen (positionChildren position.childPrefix children <> rest)
             ((position.linePrefix <> label) : output)
-      (position × At role p@(a × steps)) : rest
-         | Set.member p seen -> render seen rest ((position.linePrefix <> role <> pathName p) : output)
+      (position × At role p) : rest
+         | Set.member p seen -> render seen rest ((position.linePrefix <> role <> refName p) : output)
          | otherwise ->
               let
-                 trace = if List.null steps then Map.lookup a g.traces else Nothing
-                 rule = if List.null steps then maybe "Untraced" traceSummary trace else "Position"
-                 label = position.linePrefix <> role <> pathName p <> " " <> abbreviate 80 rule
-                    <> maybe "" (\v -> " -> " <> valueSummary (valueAt v steps)) (Map.lookup a g.vals)
+                 trace = traceAt g p
+                 rule = case p of
+                    Tr.ValueRef (_ × (_ : _)) -> "Position"
+                    _ -> maybe "Untraced" traceSummary trace
+                 label = position.linePrefix <> role <> refName p <> " " <> abbreviate 80 rule
+                    <> maybe "" (\v -> " -> " <> valueSummary v) (refValue p)
                  children = maybe Nil traceChildren trace
               in
                  render (Set.insert p seen)
                     (positionChildren position.childPrefix children <> rest)
                     (label : output)
+
+   refValue (Tr.ValueRef (a × steps)) = flip valueAt steps <$> Map.lookup a g.vals
+   refValue (Tr.StmtRef _) = Nothing
+
+refName :: Tr.TraceRef -> String
+refName (Tr.ValueRef p) = pathName p
+refName (Tr.StmtRef (Vertex a)) = "#" <> show a
 
 positionChildren :: String -> List TraceNode -> List (TreePosition × TraceNode)
 positionChildren prefix = foldr position Nil
@@ -70,10 +80,10 @@ pathName :: Position -> String
 pathName (Vertex a × steps) = "#" <> show a <>
    (if List.null steps then "" else "/" <> joinWith "/" (Array.fromFoldable (show <$> steps)))
 
-indexed :: String -> List Position -> List TraceNode
+indexed :: String -> List Tr.TraceRef -> List TraceNode
 indexed role = mapWithIndex (\i -> At (role <> " " <> show i <> " "))
 
-traceChildren :: Tr.Trace (Val Unit) Position -> List TraceNode
+traceChildren :: Tr.Trace (Val Unit) Tr.TraceRef -> List TraceNode
 traceChildren = case _ of
    Tr.ExprTrace trace -> case trace of
       Tr.App trace' -> appChildren trace'
@@ -103,23 +113,20 @@ traceChildren = case _ of
    candidate i branch = Branch ("candidate " <> show i <> maybe " (pattern did not match)" (const "") branch)
       (maybe Nil (\p -> At "" p : Nil) branch)
 
-appChildren :: Tr.AppTrace Position -> List TraceNode
+appChildren :: Tr.AppTrace Tr.TraceRef -> List TraceNode
 appChildren = case _ of
    Tr.Closure fun args callee ->
-      At "function " fun : (indexed "argument" args <> (stmtNode "body " callee : Nil))
+      At "function " fun : (indexed "argument" args <> (At "body " callee : Nil))
    Tr.Primitive _ fun args -> At "function " fun : indexed "argument" args
    Tr.Partial fun args -> At "function " fun : indexed "argument" args
    Tr.Constructor _ fun args -> At "function " fun : indexed "argument" args
 
-stmtNode :: String -> Tr.StmtTrace Position -> TraceNode
-stmtNode role trace = Branch (role <> stmtSummary trace) (stmtChildren trace)
-
-stmtChildren :: Tr.StmtTrace Position -> List TraceNode
+stmtChildren :: Tr.StmtTrace Tr.TraceRef -> List TraceNode
 stmtChildren = case _ of
    Tr.Return value -> At "" value : Nil
-   Tr.IfTaken conditions branch -> indexed "condition" conditions <> (stmtNode "branch " branch : Nil)
+   Tr.IfTaken conditions branch -> indexed "condition" conditions <> (At "branch " branch : Nil)
    Tr.IfSkipped conditions -> indexed "condition" conditions
-   Tr.MatchTaken value _ branch -> At "scrutinee " value : stmtNode "branch " branch : Nil
+   Tr.MatchTaken value _ branch -> At "scrutinee " value : At "branch " branch : Nil
    Tr.MatchFailed value -> At "scrutinee " value : Nil
    Tr.Declare _ -> Nil
    Tr.Assign _ value -> At "" value : Nil
@@ -129,8 +136,8 @@ stmtChildren = case _ of
    Tr.AssertPassed condition -> At "" condition : Nil
    Tr.Dataclass _ -> Nil
    Tr.TypeAlias _ _ _ -> Nil
-   Tr.SeqFull first second -> stmtNode "first " first : stmtNode "second " second : Nil
-   Tr.SeqReturned first _ -> stmtNode "first " first : Nil
+   Tr.SeqFull first second -> At "first " first : At "second " second : Nil
+   Tr.SeqReturned first _ -> At "first " first : Nil
 
 traceSummary :: forall a. Tr.Trace (Val Unit) a -> String
 traceSummary = case _ of

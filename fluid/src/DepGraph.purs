@@ -164,7 +164,7 @@ type Labelling a = Map Vertex a
 type DepGraph (f :: Type -> Type) s =
    { size :: Int -- vertices allocated so far
    , vals :: Labelling (f Unit)
-   , traces :: Labelling (Tr.Trace (f Unit) Position)
+   , traces :: Labelling (Tr.Trace (f Unit) Tr.TraceRef)
    , docs :: Labelling Vertex -- documented vertex ↦ vertex of doc
    , edges :: Labelling (Set Vertex × Dependence (Set Position) s) -- target ↦ sources and dependence on their values
    }
@@ -189,8 +189,21 @@ newVertex v δ = do
    modify_ \g -> g { size = size + 1, vals = insert a v g.vals, edges = insert a (vertices δ × δ) g.edges }
    pure a
 
-addTrace :: forall f s m. MonadState (DepGraph f s) m => Vertex -> Tr.Trace (f Unit) Position -> m Unit
+addTrace :: forall f s m. MonadState (DepGraph f s) m => Vertex -> Tr.Trace (f Unit) Tr.TraceRef -> m Unit
 addTrace a trace = modify_ \g -> g { traces = insert a trace g.traces }
+
+--allocate a stmt vertex without a value label or value-dependency edge
+newStmtTrace :: forall f s m. MonadState (DepGraph f s) m => Tr.StmtTrace Tr.TraceRef -> m Vertex
+newStmtTrace trace = do
+   size <- gets _.size
+   let a = Vertex size
+   modify_ \g -> g { size = size + 1, traces = insert a (Tr.StmtTrace trace) g.traces }
+   pure a
+
+traceAt :: forall f s. DepGraph f s -> Tr.TraceRef -> Maybe (Tr.Trace (f Unit) Tr.TraceRef)
+traceAt g (Tr.ValueRef (a × Nil)) = Map.lookup a g.traces
+traceAt _ (Tr.ValueRef _) = Nothing
+traceAt g (Tr.StmtRef a) = Map.lookup a g.traces
 
 attachDoc :: forall f s m. MonadState (DepGraph f s) m => Vertex -> Vertex -> m Unit
 attachDoc a b = modify_ \g -> g { docs = insert a b g.docs }

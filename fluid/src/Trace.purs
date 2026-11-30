@@ -1,5 +1,7 @@
 module Trace where
 
+import Prelude
+
 import Bind (Name, Var)
 import Data.Foldable (class Foldable, foldMap)
 import Data.List (List, singleton)
@@ -7,8 +9,15 @@ import Data.Maybe (Maybe)
 import Dict (Dict)
 import Expr (Binop, Def, Expr, Pattern, Qualifier, Stmt, Unop)
 import Literal (Literal)
+import Path (Position, Vertex)
 import Types as T
 import Util.Pair (Pair)
+
+--values have paths, unlabelled statement vertices don't
+data TraceRef = ValueRef Position | StmtRef Vertex
+
+derive instance Eq TraceRef
+derive instance Ord TraceRef
 
 data Trace v a
    = ExprTrace (ExprTrace a)
@@ -44,7 +53,7 @@ data ExprTrace a
    | DocExpr a
 
 data AppTrace a
-   = Closure a (List a) (StmtTrace a)
+   = Closure a (List a) a
    | Primitive String a (List a)
    | Partial a (List a)
    | Constructor Name a (List a)
@@ -61,12 +70,11 @@ data QualifierTrace v a
 --bindings for display
 type CompYield v b = { bindings :: Dict v, body :: b }
 
---stmt premises are nested directly, so tracing needs no additional graph vertices
 data StmtTrace a
    = Return a
-   | IfTaken (List a) (StmtTrace a)
+   | IfTaken (List a) a
    | IfSkipped (List a)
-   | MatchTaken a Pattern (StmtTrace a)
+   | MatchTaken a Pattern a
    | MatchFailed a
    | Declare Var
    | Assign Pattern a
@@ -76,8 +84,12 @@ data StmtTrace a
    | AssertPassed a
    | Dataclass Name
    | TypeAlias Var (List Var) T.Type
-   | SeqFull (StmtTrace a) (StmtTrace a)
-   | SeqReturned (StmtTrace a) Stmt
+   | SeqFull a a
+   | SeqReturned a Stmt
+
+derive instance Functor ExprTrace
+derive instance Functor AppTrace
+derive instance Functor (QualifierTrace v)
 
 derive instance Foldable ExprTrace
 derive instance Foldable AppTrace
