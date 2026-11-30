@@ -38,7 +38,7 @@ data ExprTrace v a
    | Subscript a a
    | ObjectConstructor Name (List a)
    | Attribute Var a
-   | DocExpr a a
+   | DocExpr a
    | ValueLeaf v
 
 data AppTrace a

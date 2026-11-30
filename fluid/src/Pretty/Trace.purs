@@ -88,7 +88,7 @@ traceChildren = case _ of
          (mapWithIndex (\i row -> Branch ("row " <> show i) (indexed "cell" (Array.toUnfoldable row))) rows)
       Tr.Subscript container index -> At "container " container : At "index " index : Nil
       Tr.Attribute _ receiver -> At "receiver " receiver : Nil
-      Tr.DocExpr body doc -> At "body " body : At "documentation " doc : Nil
+      Tr.DocExpr body -> At "body " body : Nil
       _ -> At "" <$> Tr.premises trace
    Tr.AppTrace trace -> appChildren trace
    Tr.QualifierTrace trace -> case trace of
@@ -156,7 +156,7 @@ traceSummary = case _ of
       Tr.Subscript _ _ -> "Subscript"
       Tr.ObjectConstructor name _ -> "ObjectConstructor " <> dottedName name
       Tr.Attribute x _ -> "Attribute " <> show x
-      Tr.DocExpr _ _ -> "DocExpr"
+      Tr.DocExpr _ -> "DocExpr"
       Tr.ValueLeaf _ -> "ValueLeaf"
    Tr.AppTrace trace -> appSummary trace
    Tr.QualifierTrace trace -> case trace of

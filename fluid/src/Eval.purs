@@ -142,9 +142,9 @@ eval = { stmt, program }
       DocExpr doc body -> do
          pvBody <- expr ρ ps body
          pv@((a × _) × _) <- newValue (reuseAt pvBody)
-         pvDoc@((a' × _) × _) <- expr (ρ <+> maplet varThis pv) ps doc
+         ((a' × _) × _) <- expr (ρ <+> maplet varThis pv) ps doc
          attachDoc a a'
-         addTrace a (Tr.ExprTrace (Tr.DocExpr (fst pvBody) (fst pvDoc)))
+         addTrace a (Tr.ExprTrace (Tr.DocExpr (fst pvBody)))
          pure pv
       e -> value e >>= \(v × trace) -> record (v × Tr.ExprTrace trace)
       where
@@ -476,9 +476,9 @@ eval = { stmt, program }
             if k < n then
                pure $
                   ( Val unit (V.Fun (V.Partial u (snd <$> (stored <> supplied)))) × construct (controlDep (singleton q))
-                     (Map.fromFoldable ((PartialFun × reuse q') : mapWithIndex (\i (p × _) -> PartialArg i × reuse p) (stored <> supplied)))
+                       (Map.fromFoldable ((PartialFun × reuse q') : mapWithIndex (\i (p × _) -> PartialArg i × reuse p) (stored <> supplied)))
                   )
-                  × Tr.Partial q (fst <$> supplied)
+                     × Tr.Partial q (fst <$> supplied)
             else if k == n then call φ
             else do
                let consumed = n - length stored

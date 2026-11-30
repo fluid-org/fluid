@@ -60,6 +60,24 @@ traceTests =
                  Just (Tr.AppTrace (Tr.Closure _ (consumed : Nil) _)) -> checkAt ev consumed "2"
                  _ -> failTrace ev "Expected direct AppTrace on the intermediate application"
            _ -> failTrace ev "Expected excess argument applied to the intermediate result"
+   , "trace/documented expression" × do
+        ev <- evaluate "@doc(this) (1 + 2)\n" "3"
+        case Map.lookup ev.out ev.g.traces of
+           Just trace@(Tr.ExprTrace (Tr.DocExpr body@(bodyVertex × _))) -> do
+              check (Tr.premises trace == List.singleton body) "DocExpr must have only its body as a premise"
+              checkAt ev body "3"
+              check (bodyVertex /= ev.out) "Documented value lost its wrapper vertex"
+              case Map.lookup ev.out ev.g.docs of
+                 Just docVertex -> do
+                    checkAt ev (docVertex × Nil) "3"
+                    check
+                       ( case traceAt ev (docVertex × Nil) of
+                            Just (Tr.ExprTrace (Tr.Variable "this")) -> true
+                            _ -> false
+                       )
+                       "Documentation was not evaluated with this bound to the documented value"
+                 Nothing -> failTrace ev "Documentation association missing from the graph"
+           _ -> failTrace ev "Expected documented-expression trace with its body premise"
    , "trace/conditional return" × checkBranch "2" "3" true
    , "trace/conditional fallthrough" × checkBranch "-1" "0" false
    , "trace/premise order" × do
