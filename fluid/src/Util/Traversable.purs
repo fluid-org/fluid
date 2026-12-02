@@ -1,7 +1,4 @@
-module Util.Traversable
-  (
-  )
-  where
+module Util.Traversable where
 
 import Prelude
 

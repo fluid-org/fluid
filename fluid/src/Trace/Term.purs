@@ -4,12 +4,18 @@ import Prelude
 
 import Data.Foldable (foldMap)
 import Data.List (List, singleton)
+import Data.Map (Map)
 import Trace as Tr
 
 --the TraceRef in Rule accomodates expansion
 data TraceTerm v = Hole Tr.TraceRef | Rule Tr.TraceRef (Tr.Trace v (TraceTerm v))
 
 type PremiseAddr = List Int
+
+type TraceView v =
+   { term :: TraceTerm v
+   , detached :: Map PremiseAddr (TraceTerm v)
+   }
 
 traceToTerm :: forall v. Tr.TraceRef -> Tr.Trace v Tr.TraceRef -> TraceTerm v
 traceToTerm ref tr = Rule ref (Hole <$> tr)
