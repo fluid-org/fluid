@@ -6,6 +6,7 @@ import Bind (Name, Var)
 import Data.Foldable (class Foldable, foldMap)
 import Data.List (List, singleton)
 import Data.Maybe (Maybe)
+import Data.Traversable (class Traversable)
 import Dict (Dict)
 import Expr (Binop, Def, Expr, Pattern, Qualifier, Stmt, Unop)
 import Literal (Literal)
@@ -90,6 +91,8 @@ data StmtTrace a
 derive instance Functor ExprTrace
 derive instance Functor AppTrace
 derive instance Functor (QualifierTrace v)
+derive instance Functor StmtTrace
+derive instance Functor (Trace v)
 
 derive instance Foldable ExprTrace
 derive instance Foldable AppTrace
@@ -97,6 +100,12 @@ derive instance Foldable (QualifierTrace v)
 derive instance Foldable StmtTrace
 
 derive instance Foldable (Trace v)
+
+derive instance Traversable ExprTrace
+derive instance Traversable AppTrace
+derive instance Traversable (QualifierTrace v)
+derive instance Traversable StmtTrace
+derive instance Traversable (Trace v)
 
 premises :: forall f a. Foldable f => f a -> List a
 premises = foldMap singleton
