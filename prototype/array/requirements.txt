@@ -1,0 +1,2 @@
+mypy==2.4.1
+mypy_extensions==1.2.0
