@@ -24,7 +24,7 @@ import Data.Tuple (uncurry)
 import Data.Traversable (foldr)
 import Literal (Literal(..))
 import Parse.Number (float, imaginary, integer)
-import Parse.Parser (Parser, align, block, braces, brackets, close, commas, context, delim, fields, parens, reserved, reservedOperator, stringLiteral, trailingCommas, variable, whitespace)
+import Parse.Parser (Parser, align, block, braces, brackets, close, commas, commas1, context, delim, fields, parens, reserved, reservedOperator, stringLiteral, trailingCommas, variable, whitespace)
 import Parsing (ParseError(..), Position(..), consume, fail, runParserT)
 import Parsing.Combinators (choice, lookAhead, many, many1, notFollowedBy, option, optionMaybe, sepBy1, try, (<?>))
 import Parsing.Expr (Operator(..)) as P
@@ -130,6 +130,7 @@ typeExpr = defer \_ -> do
    ctrApp T.LiteralCtr = brackets literal >>= case _ of
       Float _ -> fail "float in literal type prohibited"
       ℓ -> pure (LitTy ℓ)
+   ctrApp T.AnnotatedCtr = brackets (AnnotatedTy <$> typeExpr <* delim ',' <*> commas1 expr)
 
    typeArgs :: Parser (List TypeExpr)
    typeArgs = defer \_ -> option Nil (brackets (commas typeExpr))

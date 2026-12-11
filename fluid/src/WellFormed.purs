@@ -15,7 +15,7 @@ import Data.Foldable (all, and, elem, find, foldM, foldl, for_, intercalate)
 import Data.Function (on)
 import Data.FunctorWithIndex (mapWithIndex)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.Maybe (Maybe(..), fromMaybe, isNothing, maybe)
 import Data.FoldableWithIndex (forWithIndex_)
 import Data.List (List(..), drop, filter, index, take, intersect, length, mapMaybe, null, sort, transpose, updateAt, (:))
 import Data.Foldable (any, lookup) as F
@@ -383,6 +383,12 @@ instance Synth S.TypeExpr T.Type where
       where
       excluded τ = throwError $ "Excluded from type[...]: " <> prettyP τ
    synth cxt (S.UnionTy ψ ψ') = T.UnionTy <$> synth cxt ψ <*> synth cxt ψ'
+   -- Every free name in it must be in scope, otherwise Python cannot run
+   synth cxt (S.AnnotatedTy ψ es) = do
+      predefCtr cxt T.AnnotatedCtr
+      for_ (unions (fv <$> es)) \x ->
+         when (isNothing (lookup x cxt)) $ throwError $ "Unbound name: " <> quoted x
+      synth cxt ψ
 
 classTypeArgs :: Cxt -> Name -> List S.TypeExpr -> CheckM (List T.Type)
 classTypeArgs cxt c ψs = do
@@ -767,7 +773,8 @@ instance Synth S.Branch (T.Type + T.Scheme) where
       scheme <$> (T.CallableTy <$> traverse (\(S.Param _ ψ') -> synth cxt' ψ') ps <*> synth cxt' ψ)
       where
       cxt' = cxt `override` typeParams αs
-      scheme σ = maybe (Left σ) (\αs' -> Right (Forall αs' σ)) (fromList αs)
+      -- Only type parameters still in σ; those used only in Annotated metadata (sizes) were erased with it
+      scheme σ = maybe (Left σ) (\αs' -> Right (Forall αs' σ)) (fromList (filter (\a -> a ∈ T.fv σ) αs))
 
 -- Clause against function type and residual of earlier clauses
 instance Check S.Branch (T.Type × List Shape) ((List S.Pattern × E.Stmt) × List Shape) where

@@ -1,0 +1,2 @@
+x: Annotated[int, 3] = 3
+x

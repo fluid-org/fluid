@@ -1,0 +1,22 @@
+from typing import Literal
+from numpy import Add, Arr2D, Idx2D, Length, Mul, Shape2D
+
+def double[N](n: Length[N]) -> Length[Add[N, N]]:
+  return n + n
+
+def size[N, M](s: Shape2D[N, M]) -> Length[Mul[N, M]]:
+  (n, m) = s
+  return n * m
+
+def tabulate[N, M](s: Shape2D[N, M]) -> Arr2D[int, N, M]:
+  (n, m) = s
+  return [| i * m + j for (i, j) in (n, m) |]
+
+def get[T, N, M](a: Arr2D[T, N, M], i: Idx2D) -> T:
+  (r, c) = i
+  return a[r, c]
+
+s: Shape2D[Literal[2], Literal[3]] = (2, 3)
+a: Arr2D[int, Literal[2], Literal[3]] = tabulate(s)
+i: Idx2D = (1, 2)
+[double(4), size(s), get(a, i)]

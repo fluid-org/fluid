@@ -6,6 +6,7 @@ misc_cases :: Array TestSpec
 misc_cases =
    [ { file: "arithmetic.fld", fwd_expect: "42" }
    , { file: "array.fld", fwd_expect: "(0, (3, 3))" }
+   , { file: "numpy_shapes.fld", fwd_expect: "[8, 6, 5]" }
    , { file: "assert_implicit.fld", fwd_expect: "10" }
    , { file: "bare_return.fld", fwd_expect: "None" }
    , { file: "boolean_precedence.fld", fwd_expect: "True" }

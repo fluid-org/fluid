@@ -76,6 +76,7 @@ simpleNames (TypeTy ψ) = simpleNames ψ
 simpleNames (UnionTy ψ ψ') = simpleNames ψ <> simpleNames ψ'
 simpleNames (PrimitiveTy _) = Nil
 simpleNames (LitTy _) = Nil
+simpleNames (AnnotatedTy ψ _) = simpleNames ψ -- metadata ignored until shapes are checked
 
 data Import = Import Name (Maybe (List Var))
 
@@ -111,6 +112,7 @@ data TypeExpr
    | NameTy Name (List TypeExpr) -- class, alias or type parameter, with type arguments
    | TypeTy TypeExpr -- class as value
    | UnionTy TypeExpr TypeExpr
+   | AnnotatedTy TypeExpr (NonEmptyList Expr) -- Annotated[τ, e, …]: type τ with metadata e, …
 
 -- ======================
 -- boilerplate

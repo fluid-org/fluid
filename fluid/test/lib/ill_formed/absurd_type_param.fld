@@ -1,0 +1,2 @@
+def absurd[T]() -> T:
+  return absurd()

@@ -1,0 +1,4 @@
+from typing import Annotated
+
+def first[T](a: Annotated[Matrix[T], N, M]) -> T:
+  return a[0, 0]

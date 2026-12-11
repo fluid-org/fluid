@@ -1,2 +1,11 @@
+from typing import Annotated
+
+type Length[N] = Annotated[int, N]
+type Add[N, M] = Annotated[int, N + M]
+type Mul[N, M] = Annotated[int, N * M]
+type Arr2D[T, N, M] = Annotated[Matrix[T], N, M]
+type Shape2D[N, M] = tuple[Length[N], Length[M]]
+type Idx2D = tuple[int, int]
+
 def conjugate(z: complex) -> complex:
   return complex(z.real, -z.imag)

@@ -241,6 +241,7 @@ instance Pretty TypeExpr where
    pretty (LitTy ℓ) = typeCtr T.LiteralCtr <> brackets (pretty ℓ)
    pretty (NameTy q ψs) = text (dottedName q) <> typeArgs ψs
    pretty (UnionTy ψ ψ') = pretty ψ <+> text "|" <+> pretty ψ'
+   pretty (AnnotatedTy ψ es) = typeCtr T.AnnotatedCtr <> brackets (pretty ψ <> text "," <+> prettyList es)
 
 instance Pretty T.Type where
    pretty (T.PrimitiveTy ν) = pretty ν

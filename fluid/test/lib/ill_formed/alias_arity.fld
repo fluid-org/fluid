@@ -1,0 +1,5 @@
+from typing import Literal
+from numpy import Arr2D
+
+def first(a: Arr2D[int, Literal[2]]) -> int:
+  return a[0, 0]

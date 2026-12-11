@@ -1,0 +1,4 @@
+from numpy import Arr2D
+
+def first[T](a: Arr2D[T, N, M]) -> T:
+  return a[0, 0]

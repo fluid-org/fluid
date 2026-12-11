@@ -33,6 +33,11 @@ illFormed_cases =
    , { file: "complex_zero_power.fld", expected_error: "ZeroDivisionError: zero to a negative or complex power\nIn **" }
    , { file: "complex_div_zero.fld", expected_error: "ZeroDivisionError: division by zero\nIn /" }
    , { file: "matrix_dim_type.fld", expected_error: "Expected type int; given Literal[\"a\"]" }
+   , { file: "annotated_unimported.fld", expected_error: "Not bound as a predefined name: 'Annotated'" }
+   , { file: "absurd_type_param.fld", expected_error: "Type parameter 'T' has no type argument\nChecking definition of 'absurd'" }
+   , { file: "alias_arity.fld", expected_error: "Type alias 'Arr2D' expects 3 type argument(s); got 2" }
+   , { file: "undeclared_size_var.fld", expected_error: "Unbound name: 'N'" }
+   , { file: "annotated_unbound_metadata.fld", expected_error: "Unbound name: 'M'" }
    , { file: "submodule_self_import.fld", expected_error: "import cycle: 'ssi.b' -> 'ssi.b'" }
    , { file: "subscript_matrix_out_of_range.fld", expected_error: "Index (2, 0) out of range" }
    , { file: "subscript_non_dict.fld", expected_error: "Values of type ~__main__.Point cannot be subscripted" }

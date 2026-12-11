@@ -63,6 +63,7 @@ data TypeCtr
    | CallableCtr
    | TypeTyCtr
    | LiteralCtr
+   | AnnotatedCtr
 
 typeCtrName :: TypeCtr -> String
 typeCtrName ListCtr = "list"
@@ -71,6 +72,7 @@ typeCtrName TupleCtr = "tuple"
 typeCtrName CallableCtr = "Callable"
 typeCtrName TypeTyCtr = "type"
 typeCtrName LiteralCtr = "Literal"
+typeCtrName AnnotatedCtr = "Annotated"
 
 -- Type constructors by name
 typeCtrs :: Map String TypeCtr

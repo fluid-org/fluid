@@ -116,7 +116,7 @@ predefined = M.fromFoldable
         [ ("argv" × Val bot (List [])) × generalise (T.ListTy T.str)
         , extern exit × generalise (callable [ T.int ] (T.PrimitiveTy T.Never))
         ]
-   , predefinedModule typing [ "Callable", "Literal", "Never", "Sized" ] [] []
+   , predefinedModule typing [ "Annotated", "Callable", "Literal", "Never", "Sized" ] [] []
    , predefinedModule dataclasses [ "dataclass" ] [] []
    ]
    where
