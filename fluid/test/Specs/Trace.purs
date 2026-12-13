@@ -3,7 +3,7 @@ module Test.Specs.Trace where
 import Prelude
 
 import Control.Monad.State (runStateT)
-import Data.Foldable (any, for_)
+import Data.Foldable (any, foldMap, for_)
 import Data.List (List(..), (:))
 import Data.List as List
 import Data.Map as Map
@@ -17,11 +17,13 @@ import Expr as E
 import File (withClasses)
 import Literal (Literal(..))
 import Module (prepConfig, throwParseFailure)
-import Path (Vertex)
+import Path (Vertex(..))
 import Pretty (prettyP)
 import Pretty.Trace (renderTrace)
 import Test.Util (TestSuite, checkPretty)
 import Trace as Tr
+import Trace.Term (TraceTerm(..), holes, traceToTerm)
+import Trace.Transform (contractUndocumented)
 import Types as T
 import Util (check, (×))
 import Val (class MonadProgram, Val, moduleStore, valAt)
@@ -165,9 +167,87 @@ traceTests =
            check (statementCount graph.traces == statementCount depGraph.traces + stmtCount)
               "Statement executions did not get distinct trace records"
            check (Map.size graph.edges == Map.size graph.vals) "Value vertices lost their dependencies"
+   , "trace/automatic undocumented contraction" × do
+        ev <- evaluate "(1 + 2) * 3\n" "9"
+        let ref = Tr.ValueRef (ev.out × Nil)
+        case contractUndocumented ev.g (Hole ref) of
+           Rule root
+              ( Tr.ExprTrace
+                   ( Tr.Binary E.Mul
+                        (Rule _ (Tr.ExprTrace (Tr.Binary E.Add _ _)))
+                        _
+                   )
+              ) ->
+              check (root == ref) "Automatic contraction changed the selected root"
+           _ -> failTrace ev "Hidden addition was not incorporated into multiplication"
+        check (List.null (holes (contractUndocumented ev.g (Hole ref))))
+           "Undocumented scalar computation retained open premises"
+   , "trace/automatic documented argument boundary" × do
+        ev <- evaluate (add <> "add(@doc(\"sum\") (1 + 2), 4)\n") "7"
+        let term = contractUndocumented ev.g (Hole (Tr.ValueRef (ev.out × Nil)))
+        case term of
+           Rule _ (Tr.ExprTrace (Tr.App (Tr.Closure _ (Hole boundary : _ : Nil) (Rule _ _)))) ->
+              check (documented ev boundary) "Visible argument boundary points to the wrong value"
+           _ -> failTrace ev "Documented argument did not remain a hole alongside the assembled body"
+   , "trace/automatic document inside body" × do
+        ev <- evaluate
+           "def sq(z: int) -> int:\n   return @doc(\"square\") (z * z)\nsq(1 + 2)\n"
+           "9"
+        let term = contractUndocumented ev.g (Hole (Tr.ValueRef (ev.out × Nil)))
+        case term of
+           Rule _
+              ( Tr.ExprTrace
+                   ( Tr.App
+                        ( Tr.Closure _
+                             (Rule _ (Tr.ExprTrace (Tr.Binary E.Add _ _)) : Nil)
+                             (Rule _ (Tr.StmtTrace (Tr.Return (Hole product))))
+                        )
+                   )
+              ) -> do
+              check (documented ev product) "Body boundary is not the documented product"
+              check (not (any isMultiplication (rules term)))
+                 "Contraction crossed the document boundary into its product"
+           _ -> failTrace ev "Expected body structure exposed up to the documented product"
+   , "trace/automatic documented root" × do
+        ev <- evaluate "@doc(\"sum\") (1 + 2)\n" "3"
+        let ref = Tr.ValueRef (ev.out × Nil)
+        case contractUndocumented ev.g (Hole ref) of
+           Rule root (Tr.ExprTrace (Tr.DocExpr (Rule _ (Tr.ExprTrace (Tr.Binary E.Add _ _))))) ->
+              check (root == ref) "Documented root lost its identity"
+           _ -> failTrace ev "A selected documented root must expose its own computation"
+   , "trace/automatic preassembled boundary" × do
+        ev <- evaluate "(@doc(\"sum\") (1 + 2)) * 3\n" "9"
+        let
+           ref = Tr.ValueRef (ev.out × Nil)
+           assemble r = case traceAt ev r of
+              Just tr -> Rule r (assemble <$> tr)
+              Nothing -> Hole r
+           contracted = contractUndocumented ev.g (assemble ref)
+        case contracted of
+           Rule _ (Tr.ExprTrace (Tr.Binary E.Mul (Hole boundary) _)) ->
+              check (documented ev boundary) "Preassembled boundary points to the wrong value"
+           _ -> failTrace ev "Automatic contraction must also restore boundaries in assembled terms"
+        case traceAt ev ref of
+           Just tr -> check (holes contracted == holes (contractUndocumented ev.g (traceToTerm ref tr)))
+              "One-step and fully assembled inputs disagree about boundaries"
+           Nothing -> failTrace ev "Expected output trace"
+   , "trace/automatic unrecorded reference" × do
+        ev <- evaluate "0\n" "0"
+        let missing = Tr.StmtRef (Vertex ev.g.size)
+        case contractUndocumented ev.g (Hole missing) of
+           Hole ref -> check (ref == missing) "Unrecorded reference changed identity"
+           _ -> failTrace ev "Unrecorded reference must remain an explicit hole"
    ]
    where
    add = "def add(x: int, y: int) -> int:\n   return x + y\n"
+   documented ev (Tr.ValueRef (a × Nil)) = Map.member a ev.g.docs
+   documented _ _ = false
+
+   rules (Hole _) = Nil
+   rules (Rule _ tr) = tr : foldMap rules tr
+
+   isMultiplication (Tr.ExprTrace (Tr.Binary E.Mul _ _)) = true
+   isMultiplication _ = false
    choose = joinWith "\n"
       [ "def choose(x: int) -> int:"
       , "   y: int = x + 1"

@@ -1,4 +1,4 @@
-module Trace.Transform (contractAt, expandAt) where
+module Trace.Transform where
 
 import Prelude
 
@@ -59,3 +59,21 @@ expandAt expl addr =
    expand term@(Rule ref _) Nil = Hole ref × term
    expand (Hole _) Nil = error "expandAt: vertex at selected address is already expanded"
    expand (Hole _) (_ : _) = error "expandAt: cannot descend through Hole"
+
+
+contractUndocumented :: forall f s. DepGraph f s -> TraceTerm (f Unit) -> TraceTerm (f Unit)
+contractUndocumented g = assemble
+   where
+   assemble (Hole ref) = case traceAt g ref of
+      Just tr -> assemble (traceToTerm ref tr)
+      Nothing -> Hole ref
+   assemble (Rule ref tr) = Rule ref (premise <$> tr)
+
+   premise term =
+      let ref = case term of 
+            Hole r -> r
+            Rule r _ -> r
+      in if documented ref then Hole ref else contractUndocumented g term
+
+   documented (Tr.ValueRef (a × Nil)) = Map.member a g.docs
+   documented _ = false
