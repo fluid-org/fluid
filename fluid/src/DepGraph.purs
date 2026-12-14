@@ -88,12 +88,19 @@ withCtrl ps' (Reuse ps p) = Reuse (ps ∪ ps') p
 withCtrl ps' (NoReuse ps) = NoReuse (ps ∪ ps')
 withCtrl ps' (Tupling ps θs) = Tupling (ps ∪ ps') θs
 
-pathAfter :: forall c. Set c Position => Path -> Restructuring c -> Restructuring c
-pathAfter Nil θ = θ
-pathAfter p@(step : p') θ = (if any intoClosure p then identity else withCtrl (ctrl θ)) case θ of
+-- takes (in rev order)
+--    a value's restructuring
+--    and also a path, which here is assumed to have root being the root of the value,
+-- then pathAfter follows the path inside the restructuring and returns the remaining restructuring
+-- if it encounters Reuse before consuming entire path,
+--    appends remaining path to the position inside the returned Restructuring
+--    (ie more to follow if you want to traverse the whole path)
+restructuringAtPath :: forall c. Set c Position => Path -> Restructuring c -> Restructuring c
+restructuringAtPath Nil θ = θ
+restructuringAtPath p@(step : p') θ = (if any intoClosure p then identity else withCtrl (ctrl θ)) case θ of
    Reuse _ q -> Reuse empty (q `followedBy` p)
    NoReuse _ -> NoReuse empty
-   Tupling _ θs -> pathAfter p' (get step θs)
+   Tupling _ θs -> restructuringAtPath p' (get step θs)
    where
    intoClosure :: Step -> Boolean
    intoClosure ClosureEnv = true
@@ -107,7 +114,7 @@ reuse :: forall c s. Set c Position => Semiring s => Position -> Dependence c s
 reuse p = Reuse empty p × mempty
 
 supportAt :: forall c s. Set c Position => Semiring s => Dependence c s -> Path -> Support c s
-supportAt (θ × r) q = case pathAfter q θ of
+supportAt (θ × r) q = case restructuringAtPath q θ of
    Reuse ps p -> Support ps (maplet p one)
    θ' -> Support (ctrl θ') empty <> support
    where
@@ -125,7 +132,7 @@ sourcesOf :: forall s. Semiring s => Dependences PositionSet s -> Set Position -
 sourcesOf δs qs = foldMap (sourceSupport δs >>> \(Support ps ws) -> ps ∪ foldMap positionSet (keys ws)) qs
 
 restructuringAfter :: forall s. Semiring s => Restructuring (Set Position) -> Dependences PositionSet s -> Restructuring PositionSet
-restructuringAfter (Reuse ps (a × p)) δs@(θs × _) = withCtrl (sourcesOf δs ps) (pathAfter p (get a θs))
+restructuringAfter (Reuse ps (a × p)) δs@(θs × _) = withCtrl (sourcesOf δs ps) (restructuringAtPath p (get a θs))
 restructuringAfter (NoReuse ps) δs = NoReuse (sourcesOf δs ps)
 restructuringAfter (Tupling ps θs) δs = Tupling (sourcesOf δs ps) (flip restructuringAfter δs <$> θs)
 

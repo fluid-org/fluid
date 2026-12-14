@@ -17,13 +17,13 @@ import Expr as E
 import File (withClasses)
 import Literal (Literal(..))
 import Module (prepConfig, throwParseFailure)
-import Path (Vertex(..))
+import Path (Position, Step(..), Vertex(..))
 import Pretty (prettyP)
 import Pretty.Trace (renderTrace)
 import Test.Util (TestSuite, checkPretty)
 import Trace as Tr
 import Trace.Term (TraceTerm(..), holes, traceToTerm)
-import Trace.Transform (contractUndocumented)
+import Trace.Explain (calleeContainsVisible, containsVisible, contractHidden, explainAt, explanationState, findProducer, findProducerUntil, isVisibleRoot)
 import Types as T
 import Util (check, (×))
 import Val (class MonadProgram, Val, moduleStore, valAt)
@@ -170,7 +170,7 @@ traceTests =
    , "trace/automatic undocumented contraction" × do
         ev <- evaluate "(1 + 2) * 3\n" "9"
         let ref = Tr.ValueRef (ev.out × Nil)
-        case contractUndocumented ev.g (Hole ref) of
+        case contractHidden ev.g (explanationState ev.g (Map.keys ev.g.docs)) (Hole ref) of
            Rule root
               ( Tr.ExprTrace
                    ( Tr.Binary E.Mul
@@ -180,11 +180,11 @@ traceTests =
               ) ->
               check (root == ref) "Automatic contraction changed the selected root"
            _ -> failTrace ev "Hidden addition was not incorporated into multiplication"
-        check (List.null (holes (contractUndocumented ev.g (Hole ref))))
+        check (List.null (holes (contractHidden ev.g (explanationState ev.g (Map.keys ev.g.docs)) (Hole ref))))
            "Undocumented scalar computation retained open premises"
    , "trace/automatic documented argument boundary" × do
         ev <- evaluate (add <> "add(@doc(\"sum\") (1 + 2), 4)\n") "7"
-        let term = contractUndocumented ev.g (Hole (Tr.ValueRef (ev.out × Nil)))
+        let term = contractHidden ev.g (explanationState ev.g (Map.keys ev.g.docs)) (Hole (Tr.ValueRef (ev.out × Nil)))
         case term of
            Rule _ (Tr.ExprTrace (Tr.App (Tr.Closure _ (Hole boundary : _ : Nil) (Rule _ _)))) ->
               check (documented ev boundary) "Visible argument boundary points to the wrong value"
@@ -193,7 +193,7 @@ traceTests =
         ev <- evaluate
            "def sq(z: int) -> int:\n   return @doc(\"square\") (z * z)\nsq(1 + 2)\n"
            "9"
-        let term = contractUndocumented ev.g (Hole (Tr.ValueRef (ev.out × Nil)))
+        let term = contractHidden ev.g (explanationState ev.g (Map.keys ev.g.docs)) (Hole (Tr.ValueRef (ev.out × Nil)))
         case term of
            Rule _
               ( Tr.ExprTrace
@@ -211,7 +211,7 @@ traceTests =
    , "trace/automatic documented root" × do
         ev <- evaluate "@doc(\"sum\") (1 + 2)\n" "3"
         let ref = Tr.ValueRef (ev.out × Nil)
-        case contractUndocumented ev.g (Hole ref) of
+        case contractHidden ev.g (explanationState ev.g (Map.keys ev.g.docs)) (Hole ref) of
            Rule root (Tr.ExprTrace (Tr.DocExpr (Rule _ (Tr.ExprTrace (Tr.Binary E.Add _ _))))) ->
               check (root == ref) "Documented root lost its identity"
            _ -> failTrace ev "A selected documented root must expose its own computation"
@@ -222,23 +222,142 @@ traceTests =
            assemble r = case traceAt ev r of
               Just tr -> Rule r (assemble <$> tr)
               Nothing -> Hole r
-           contracted = contractUndocumented ev.g (assemble ref)
+           contracted = contractHidden ev.g (explanationState ev.g (Map.keys ev.g.docs)) (assemble ref)
         case contracted of
            Rule _ (Tr.ExprTrace (Tr.Binary E.Mul (Hole boundary) _)) ->
               check (documented ev boundary) "Preassembled boundary points to the wrong value"
            _ -> failTrace ev "Automatic contraction must also restore boundaries in assembled terms"
         case traceAt ev ref of
-           Just tr -> check (holes contracted == holes (contractUndocumented ev.g (traceToTerm ref tr)))
+           Just tr -> check (holes contracted == holes (contractHidden ev.g (explanationState ev.g (Map.keys ev.g.docs)) (traceToTerm ref tr)))
               "One-step and fully assembled inputs disagree about boundaries"
            Nothing -> failTrace ev "Expected output trace"
    , "trace/automatic unrecorded reference" × do
         ev <- evaluate "0\n" "0"
         let missing = Tr.StmtRef (Vertex ev.g.size)
-        case contractUndocumented ev.g (Hole missing) of
+        case contractHidden ev.g (explanationState ev.g (Map.keys ev.g.docs)) (Hole missing) of
            Hole ref -> check (ref == missing) "Unrecorded reference changed identity"
            _ -> failTrace ev "Unrecorded reference must remain an explicit hole"
+   , "trace/producer preserves whole closure call" × do
+        ev <- evaluate (square <> "sq(3)\n") "9"
+        let selected = ev.out × Nil
+        check (findProducer ev.g selected == selected)
+           "Producer search skipped the selected closure call"
+        case explainAt ev.g (explanationState ev.g Set.empty) selected of
+           Rule root (Tr.ExprTrace (Tr.App (Tr.Closure _ _ _))) ->
+              check (root == Tr.ValueRef selected) "Explanation changed the call root"
+           _ -> failTrace ev "Expected a closure-call explanation"
+   , "trace/producer follows nested element reuses" × do
+        ev <- evaluate (square <> "x: int = sq(3)\na: list[int] = [x]\nb: list[list[int]] = [a]\nb\n") "[[9]]"
+        let
+           selected = ev.out × (Element 0 : Element 0 : Nil)
+           producer = findProducer ev.g selected
+        checkProducerCall ev producer
+        case explainAt ev.g (explanationState ev.g Set.empty) selected of
+           Rule root (Tr.ExprTrace (Tr.App (Tr.Closure _ _ _))) ->
+              check (root == Tr.ValueRef producer) "Nested selection lost its producer"
+           _ -> failTrace ev "Expected nested element to resolve to its closure call"
+   , "trace/producer distinguishes returned container and entry" × do
+        ev <- evaluate "def make() -> list[int]:\n   return [3 * 3]\nmake()\n" "[9]"
+        let
+           whole = ev.out × Nil
+           entry = ev.out × (Element 0 : Nil)
+           producer = findProducer ev.g entry
+        check (findProducer ev.g whole == whole) "Whole-container selection skipped its call"
+        case traceAt ev (Tr.ValueRef producer) of
+           Just (Tr.ExprTrace (Tr.Binary E.Mul _ _)) -> pure unit
+           _ -> failTrace ev "Entry selection did not reach the multiplication inside the call"
+   , "trace/producer preserves conditional" × do
+        ev <- evaluate "1 + 2 if True else 0\n" "3"
+        let selected = ev.out × Nil
+        check (findProducer ev.g selected == selected) "Producer search skipped the conditional"
+        case explainAt ev.g (explanationState ev.g Set.empty) selected of
+           Rule _ (Tr.ExprTrace (Tr.CondTrue _ _ _)) -> pure unit
+           _ -> failTrace ev "Expected conditional at explanation root"
+   , "trace/automatic visible alias boundary" × do
+        ev <- evaluate "x: int = @doc(\"x\") (3 + 4)\nx * 2\n" "14"
+        let term = contractHidden ev.g (explanationState ev.g (Map.keys ev.g.docs)) (Hole (Tr.ValueRef (ev.out × Nil)))
+        case term of
+           Rule _ (Tr.ExprTrace (Tr.Binary E.Mul (Hole boundary) _)) ->
+              check (documented ev boundary) "Variable reuse missed the documented boundary"
+           _ -> failTrace ev "Expected a visible hole through the variable-read reuse"
+   , "trace/automatic preserves hidden matrix subscript" × do
+        ev <- evaluate "kernel: Matrix[int] = [| i * 2 + j + 1 for (i, j) in (2, 2) |]\nkernel[1, 1] * 2\n" "8"
+        let term = contractHidden ev.g (explanationState ev.g Set.empty) (Hole (Tr.ValueRef (ev.out × Nil)))
+        case term of
+           Rule _ (Tr.ExprTrace (Tr.Binary E.Mul (Rule _ (Tr.ExprTrace (Tr.Subscript _ _))) _)) -> pure unit
+           _ -> failTrace ev "Contraction erased the hidden matrix subscript"
+   , "trace/producer honours caller stopping condition" × do
+        ev <- evaluate "x: int = @doc(\"x\") (3 + 4)\nx\n" "7"
+        let
+           selected = ev.out × Nil
+           visible = Map.keys ev.g.docs
+           boundary = findProducerUntil ev.g (isVisibleRoot visible) selected
+        check (documented ev (Tr.ValueRef boundary)) "Reuse traversal passed the requested boundary"
+        case traceAt ev (Tr.ValueRef (findProducer ev.g selected)) of
+           Just (Tr.ExprTrace (Tr.Binary E.Add _ _)) -> pure unit
+           _ -> failTrace ev "Root producer lookup did not pass the documentation wrapper"
+   , "trace/transient matrix entry retains visibility boundaries" × do
+        ev <- evaluate "m: Matrix[int] = @doc(\"matrix\") [| i * 3 + j for (i, j) in (3, 3) |]\nm\n"
+           "0, 1, 2,\n3, 4, 5,\n6, 7, 8"
+        let
+           visible = Map.keys ev.g.docs
+           selected = ev.out × (MatrixElement 1 1 : Nil)
+           producer = findProducer ev.g selected
+        case explainAt ev.g (explanationState ev.g visible) selected of
+           Rule root (Tr.ExprTrace (Tr.Binary E.Add _ _)) ->
+              check (root == Tr.ValueRef producer) "Matrix entry explanation chose the wrong root"
+           _ -> failTrace ev "Expected the selected matrix entry's addition"
+        -- Inspecting the entry does not turn its containing value into an expanded premise.
+        case contractHidden ev.g (explanationState ev.g visible) (Hole (Tr.ValueRef (ev.out × Nil))) of
+           Rule _ (Tr.ExprTrace (Tr.Variable _)) -> pure unit
+           _ -> failTrace ev "Entry inspection changed the original matrix explanation"
+   , "trace/explanation state excludes visible arguments from callee" × do
+        ev <- evaluate (square <> "sq(@doc(\"argument\") 3)\n") "9"
+        let state = explanationState ev.g (Map.keys ev.g.docs)
+        check (containsVisible state (Tr.ValueRef (ev.out × Nil)))
+           "Application did not record its visible argument descendant"
+        case traceAt ev (Tr.ValueRef (ev.out × Nil)) of
+           Just (Tr.ExprTrace (Tr.App app@(Tr.Closure _ _ _))) ->
+              check (not (calleeContainsVisible state app))
+                 "A visible argument outside the callee forced its body to be retained"
+           _ -> failTrace ev "Expected closure application"
+        check (Map.size state.containsVisible == ev.g.size)
+           "Visibility cache did not cover every allocated vertex"
+   , "trace/explanation state finds visible value inside callee" × do
+        ev <- evaluate "def sq(z: int) -> int:\n   return @doc(\"product\") (z * z)\nsq(3)\n" "9"
+        let state = explanationState ev.g (Map.keys ev.g.docs)
+        case traceAt ev (Tr.ValueRef (ev.out × Nil)) of
+           Just (Tr.ExprTrace (Tr.App app@(Tr.Closure _ _ bodyRef))) -> do
+              check (calleeContainsVisible state app) "Callee lost its visible internal product"
+              check (containsVisible state bodyRef) "Statement root did not retain descendant visibility"
+           _ -> failTrace ev "Expected closure application"
+        check (Map.size state.containsVisible == ev.g.size)
+           "A visible ancestor prevented descendants from receiving cache entries"
+   , "trace/explanation state rebuilds for matrix entry visibility" × do
+        ev <- evaluate "m: Matrix[int] = [| i * 3 + j for (i, j) in (3, 3) |]\nm[1, 1]\n" "4"
+        let
+           entry@(producer × _) = findProducer ev.g (ev.out × Nil)
+           hidden = explanationState ev.g Set.empty
+           revealed = explanationState ev.g (Set.insert producer hidden.visible)
+           concealed = explanationState ev.g (Set.delete producer revealed.visible)
+        check (not (containsVisible hidden (Tr.ValueRef entry))) "Hidden entry started visible"
+        check (containsVisible revealed (Tr.ValueRef entry)) "Rebuilt cache missed the revealed entry"
+        check (not (containsVisible concealed (Tr.ValueRef entry))) "Rebuilt cache retained stale visibility"
+        case explainAt ev.g revealed entry of
+           Rule root (Tr.ExprTrace (Tr.Binary E.Add _ _)) ->
+              check (root == Tr.ValueRef entry) "Visible selected root was not exposed"
+           _ -> failTrace ev "Expected selected entry's addition"
+        check (revealed.visible == Set.singleton producer)
+           "Transient explanation changed the visibility boundaries"
    ]
    where
+   square = "def sq(z: int) -> int:\n   return z * z\n"
+
+   checkProducerCall :: Eval -> Position -> m Unit
+   checkProducerCall ev producer = case traceAt ev (Tr.ValueRef producer) of
+      Just (Tr.ExprTrace (Tr.App (Tr.Closure _ _ _))) -> pure unit
+      _ -> failTrace ev "Producer search did not retain the closure call"
+
    add = "def add(x: int, y: int) -> int:\n   return x + y\n"
    documented ev (Tr.ValueRef (a × Nil)) = Map.member a ev.g.docs
    documented _ _ = false
