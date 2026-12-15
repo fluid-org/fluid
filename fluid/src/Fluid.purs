@@ -18,14 +18,14 @@ import Data.Set as Set
 import Data.Either (Either(..))
 import Data.List (List(..), (:))
 import Data.List.NonEmpty as NEL
-import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.Maybe (Maybe(..), fromMaybe, maybe, optional)
 import Data.String (Pattern(..), joinWith, split, stripPrefix)
 import Data.Tuple (fst)
 import Effect (Effect)
 import Effect.Aff (Aff, Error, message, runAff_, try)
 import Effect.Class (liftEffect)
 import Effect.Class.Console (log, logShow)
-import Eval (evalProgram)
+import Eval (evalProgram, visible)
 import File (File(..), Folder(..), emptyFileCxt, fileCxtIn, loadFile, loadManifest, modulePath, withClasses, withRoots)
 import Classes (ClassTable)
 import Data.Map (Map)
@@ -37,13 +37,16 @@ import Node.FS.Aff (mkdir', readTextFile, writeTextFile)
 import Node.FS.Perms (permsAll)
 import Node.Path (basenameWithoutExt, concat, dirname)
 import Node.Process (exit')
-import Options.Applicative (Parser, command, execParser, fullDesc, header, help, helper, long, metavar, progDesc, short, some, strArgument, strOption, subparser, switch, (<**>))
+import Options.Applicative (Parser, command, execParser, fullDesc, header, help, helper, int, long, metavar, option, progDesc, short, some, strArgument, strOption, subparser, switch, value, (<**>))
 import Options.Applicative.Builder (info)
 import Parse (parseModule, parseProgram)
 import Pretty (prettyP)
-import Pretty.Trace (renderTrace)
+import Pretty.Trace.Tree (renderTrace)
+import Pretty.Trace.Collapsed (renderCollapsed)
 import Expr (Module) as E
 import SExpr (Import(..)) as S
+import Trace.Explain (explainAt, explanationState)
+import Trace.Select (selectPosition)
 import Util (type (×), orElse, orThrow, throw, withMsg, (×))
 import Val (valAt)
 
@@ -60,7 +63,14 @@ type BuildArgs =
    , timing :: Boolean
    }
 
-data Command = Parse_ FileArgs | Check FileArgs | Evaluate FileArgs | Trace FileArgs | Build BuildArgs | Manifest (NonEmptyList String)
+type ExplainArgs =
+   { file :: FileArgs
+   , document :: Maybe String
+   , occurrence :: Maybe Int
+   , at :: String
+   }
+
+data Command = Parse_ FileArgs | Check FileArgs | Evaluate FileArgs | Trace FileArgs | Explain ExplainArgs | Build BuildArgs | Manifest (NonEmptyList String)
 
 parseFileArgs :: Parser FileArgs
 parseFileArgs = ado
@@ -77,6 +87,14 @@ parseBuildArgs = ado
    specs <- some (strArgument (metavar "SPEC" <> help "JSON file of figure options"))
    in { specs, out, timing }
 
+parseExplainArgs :: Parser ExplainArgs
+parseExplainArgs = ado
+   file <- parseFileArgs
+   document <- optional (strOption (long "doc" <> metavar "NAME" <> help "Select a documented value instead of the output"))
+   occurrence <- optional (option int (long "occurrence" <> metavar "N" <> help "Zero-based occurrence of a repeated documentation label"))
+   at <- strOption (long "at" <> metavar "PATH" <> value "" <> help "Value path, e.g. [0][1], [2,2], [\"key\"] or .field; indices are zero-based")
+   in { file, document, occurrence, at }
+
 parseManifest :: Parser (NonEmptyList String)
 parseManifest = some (strArgument (metavar "DIR" <> help "Directory to write manifests under"))
 
@@ -86,6 +104,7 @@ commandParser = subparser
         <> command "check" (info (Check <$> parseFileArgs) (progDesc "Check a file statically, with the exit codes of a PurePy checker"))
         <> command "evaluate" (info (Evaluate <$> parseFileArgs) (progDesc "Check and evaluate a file, printing its value; exit 1 on failure"))
         <> command "trace" (info ((Trace <$> parseFileArgs) <**> helper) (progDesc "Evaluate a program and print its recorded rule graph"))
+        <> command "explain" (info ((Explain <$> parseExplainArgs) <**> helper) (progDesc "Explain an output or documented value without changing visibility"))
         <> command "build" (info (Build <$> parseBuildArgs) (progDesc "Write the figure graph of each figure"))
         <> command "manifest" (info (Manifest <$> parseManifest) (progDesc "Write manifest.json into each directory with .fld files beneath it"))
    )
@@ -103,6 +122,14 @@ dispatchCommand (Evaluate args) = report args $ stages args case _ of
 dispatchCommand (Trace args) = report args $ stages args case _ of
    AsProgram { e, inputs, classes } -> Just <<< renderTrace <$> evalProgram inputs classes e
    AsModule _ _ -> throw "Tracing modules is not supported"
+
+dispatchCommand (Explain { file, document, occurrence, at }) = report file $ stages file case _ of
+   AsProgram { e, inputs, classes } -> do
+      ev <- evalProgram inputs classes e
+      selected <- orThrow (selectPosition ev document occurrence at)
+      let state = explanationState ev.g (visible ev)
+      pure (Just (renderCollapsed state (explainAt ev.g state selected)))
+   AsModule _ _ -> throw "Explaining modules is not supported"
 dispatchCommand (Build { specs, out, timing }) = do
    mkdir' out { recursive: true, mode: permsAll }
    for_ specs \spec -> withMsg spec do
@@ -134,7 +161,7 @@ report { local, fluidSrcPaths } action = do
 main :: Effect Unit
 main = runAff_ callback (dispatchCommand =<< liftEffect (execParser opts))
    where
-   opts = info (commandParser <**> helper) (fullDesc <> progDesc "Parse a file" <> header "parse - a simple parser")
+   opts = info (commandParser <**> helper) (fullDesc <> progDesc "Parse, evaluate and explain Fluid programs" <> header "Fluid")
 
 callback :: Either Error Unit -> Effect Unit
 callback = case _ of

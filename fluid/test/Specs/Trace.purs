@@ -3,6 +3,7 @@ module Test.Specs.Trace where
 import Prelude
 
 import Control.Monad.State (runStateT)
+import Data.Array as Array
 import Data.Foldable (any, foldMap, for_)
 import Data.List (List(..), (:))
 import Data.List as List
@@ -11,7 +12,7 @@ import Data.Maybe (Maybe(..))
 import Data.String (joinWith)
 import Data.Set as Set
 import Dict as Dict
-import Eval (Eval, eval, evalProgram)
+import Eval (Eval, documentedAs, eval, evalProgram)
 import DepGraph as G
 import Expr as E
 import File (withClasses)
@@ -19,7 +20,8 @@ import Literal (Literal(..))
 import Module (prepConfig, throwParseFailure)
 import Path (Position, Step(..), Vertex(..))
 import Pretty (prettyP)
-import Pretty.Trace (renderTrace)
+import Pretty.Trace.Tree (renderTrace)
+import Pretty.Trace.Collapsed (renderCollapsed)
 import Test.Util (TestSuite, checkPretty)
 import Trace as Tr
 import Trace.Term (TraceTerm(..), holes, traceToTerm)
@@ -349,9 +351,94 @@ traceTests =
            _ -> failTrace ev "Expected selected entry's addition"
         check (revealed.visible == Set.singleton producer)
            "Transient explanation changed the visibility boundaries"
+   , "trace/collapsed closure suppression" × do
+        ev <- evaluate (square <> "sq(@doc(\"argument\") 3)\n") "9"
+        let state = explanationState ev.g (Map.keys ev.g.docs)
+        checkPretty "sq · ▷" (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
+   , "trace/collapsed retained closure body" × do
+        ev <- evaluate "def sq(z: int) -> int:\n   return @doc(\"product\") (z * z)\nsq(3)\n" "9"
+        let state = explanationState ev.g (Map.keys ev.g.docs)
+        checkPretty "sq 3 ▽ return ·" (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
+   , "trace/collapsed operator grouping" × do
+        for_
+           [ "(1 + 2) * 3\n" × ("9" × "(1 + 2) × 3")
+           , "10 - (3 - 1)\n" × ("8" × "10 - (3 - 1)")
+           , "2 ** 3 ** 2\n" × ("512" × "2 ** 3 ** 2")
+           , "(-2) ** 2\n" × ("4" × "(-2) ** 2")
+           ] \(program × (value × expected)) -> do
+              ev <- evaluate program value
+              let state = explanationState ev.g Set.empty
+              checkPretty expected (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
+   , "trace/collapsed matrix iteration suppression" × do
+        ev <- evaluate "def make() -> Matrix[int]:\n   return [| i * 3 + j for (i, j) in (3, 3) |]\nmake()\n"
+           "0, 1, 2,\n3, 4, 5,\n6, 7, 8"
+        let
+           hidden = explanationState ev.g Set.empty
+           selected = ev.out × Nil
+           producer × _ = findProducer ev.g (ev.out × (MatrixElement 1 1 : Nil))
+           revealed = explanationState ev.g (Set.singleton producer)
+        checkPretty "make () ▷" (renderCollapsed hidden (explainAt ev.g hidden selected))
+        checkPretty "make () ▽ return [| ▷, ▷, ▷, ▷, ▽·, ▷, ▷, ▷, ▷ |]"
+           (renderCollapsed revealed (explainAt ev.g revealed selected))
+   , "trace/collapsed convolution documented intermediate" × do
+        ev <- evaluate (convolution true) "19"
+        let state = explanationState ev.g (Map.keys ev.g.docs)
+        checkPretty "(matrix_sum · ▷) quot area"
+           (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
+        case Array.index (documentedAs ev.g "intermediate") 8 of
+           Just intermediate -> do
+              let
+                 whole = intermediate × Nil
+                 entry = intermediate × (MatrixElement 1 1 : Nil)
+                 producer × _ = findProducer ev.g entry
+                 revealed = explanationState ev.g (Set.insert producer state.visible)
+              checkPretty "interMatrix (m_, n_) ▷"
+                 (renderCollapsed state (explainAt ev.g state whole))
+              checkPretty "(lookup (m_ + i_ - half_i, n_ + j_ - half_j, image) ▷) × kernel[i_, j_]"
+                 (renderCollapsed state (explainAt ev.g state entry))
+              checkPretty "interMatrix (m_, n_) ▷"
+                 (renderCollapsed state (explainAt ev.g state whole))
+              checkPretty "interMatrix (m_, n_) ▽ return [| ▷, ▷, ▷, ▷, ▽·, ▷, ▷, ▷, ▷ |]"
+                 (renderCollapsed revealed (explainAt ev.g revealed whole))
+           Nothing -> failTrace ev "Expected the documented intermediate for output cell (2, 2)"
+   , "trace/collapsed convolution hidden intermediate" × do
+        ev <- evaluate (convolution false) "19"
+        let state = explanationState ev.g Set.empty
+        checkPretty "(matrix_sum (interMatrix (m_, n_) ▷) ▷) quot area"
+           (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
    ]
    where
    square = "def sq(z: int) -> int:\n   return z * z\n"
+
+   -- Same image and first kernel as linked_outputs/convolution.fld. Document
+   -- the call result so its producer remains the interMatrix application.
+   -- Only evaluate the leading 3x3 output region needed for cell (2, 2).
+   convolution documentedIntermediate = joinWith "\n"
+      [ "from fluid.prelude import sum"
+      , "data: list[list[int]] = [[15, 13, 6, 9, 16], [12, 5, 15, 4, 13], [14, 9, 20, 8, 1], [4, 10, 3, 7, 19], [3, 11, 15, 2, 9]]"
+      , "filter1: list[list[int]] = [[0, 0, 0], [3, 7, 1], [0, 0, 0]]"
+      , "image: Matrix[int] = [| data[i][j] for (i, j) in (5, 5) |]"
+      , "kernel: Matrix[int] = [| filter1[i][j] for (i, j) in (3, 3) |]"
+      , "def lookup(m: int, n: int, image: Matrix[int]) -> int:"
+      , "   m_size, n_size = dims(image)"
+      , "   if (m >= 0 and m < m_size) and (n >= 0 and n < n_size):"
+      , "      return image[m, n]"
+      , "   return 0"
+      , "def matrix_sum(matr: Matrix[int]) -> int:"
+      , "   m, n = dims(matr)"
+      , "   return sum([matr[i, j] for i in range(0, m) for j in range(0, n)])"
+      , "def convolve(image: Matrix[int], kernel: Matrix[int]) -> Matrix[int]:"
+      , "   ((m, n), (i, j)) = (dims(image), dims(kernel))"
+      , "   half_i, half_j = i |quot| 2, j |quot| 2"
+      , "   area: int = i * j"
+      , "   def interMatrix(m_: int, n_: int) -> Matrix[int]:"
+      , "      return [| lookup(m_ + i_ - half_i, n_ + j_ - half_j, image) * kernel[i_, j_] for (i_, j_) in (i, j) |]"
+      , "   return [| matrix_sum(" <>
+           (if documentedIntermediate then "@doc(\"intermediate\") interMatrix(m_, n_)" else "interMatrix(m_, n_)") <>
+           ") |quot| area for (m_, n_) in (3, 3) |]"
+      , "convolve(image, kernel)[2, 2]"
+      , ""
+      ]
 
    checkProducerCall :: Eval -> Position -> m Unit
    checkProducerCall ev producer = case traceAt ev (Tr.ValueRef producer) of

@@ -1,0 +1,174 @@
+module Pretty.Trace.Collapsed (renderCollapsed) where
+
+import Prelude
+import Bind (dottedName)
+import Data.Array as Array
+import Data.Foldable (class Foldable, intercalate)
+import Data.List (List(..), (:))
+import Data.List as List
+import Data.Maybe (maybe)
+import Dict as Dict
+import Expr as E
+import Operator (Operator(..), assoc, binopSymbol, prec, unopSymbol)
+import Parsing.Expr (Assoc(..))
+import Pretty (prettyP)
+import Trace as Tr
+import Trace.Explain (ExplanationState, calleeContainsVisible, containsVisible)
+import Trace.Term (TraceTerm(..))
+import Util.Pair (Pair(..))
+
+-- Render an already assembled explanation. Suppression changes only its display;
+-- the term and execution references remain available for later inspection.
+renderCollapsed :: forall v. ExplanationState -> TraceTerm v -> String
+renderCollapsed state = render 0
+    where
+    render :: Int -> TraceTerm v -> String
+    render _ (Hole _) = "·"
+    render context (Rule _ trace) = case trace of
+        Tr.ExprTrace expression -> expressionText context expression
+        Tr.AppTrace application -> applicationText context application
+        Tr.StmtTrace statement -> statementText statement
+        Tr.QualifierTrace qualifier -> qualifierText qualifier
+
+    expressionText context = case _ of
+        Tr.Variable name -> name
+        Tr.Literal literal -> prettyP literal
+        Tr.ImLiteral coefficient -> prettyP (E.Imaginary coefficient)
+        Tr.Type ty -> prettyP ty
+        Tr.ModMember name member -> dottedName name <> "." <> member
+        Tr.Binary op left right -> binary context (Binary op) (symbol op) left right
+        Tr.Unary op argument ->
+            let priority = precedence (Unary op)
+            in parenthesise (context > priority)
+                (unopSymbol op <> (if op == E.Not then " " else "") <> render priority argument)
+        Tr.AndShort left skipped -> shortCircuit context AndOp "and" left skipped
+        Tr.AndFull left right -> binary context AndOp "and" left right
+        Tr.OrShort left skipped -> shortCircuit context OrOp "or" left skipped
+        Tr.OrFull left right -> binary context OrOp "or" left right
+        Tr.CondTrue condition chosen skipped ->
+            parenthesise (context > 5)
+                (render 6 chosen <> " if " <> render 6 condition <> " else " <> source skipped)
+        Tr.CondFalse condition skipped chosen ->
+            parenthesise (context > 5)
+                (source skipped <> " if " <> render 6 condition <> " else " <> render 5 chosen)
+        Tr.ListLiteral elements -> "[" <> comma (render 0 <$> elements) <> "]"
+        Tr.TupleLiteral elements -> tuple (render 0 <$> elements)
+        Tr.DictLiteral entries ->
+            "{" <> comma (entries <#> \(Pair key value) -> render 0 key <> ": " <> render 0 value) <> "}"
+        Tr.Lambda definition -> parenthesise (context > 5) ("lambda " <> prettyP definition)
+        Tr.App application -> applicationText context application
+        Tr.Matrix _ rows ->
+            "[| " <> comma (iteration <$> Array.concat rows) <> " |]"
+        Tr.Subscript container index -> render 110 container <> "[" <> indexText index <> "]"
+        Tr.ObjectConstructor name arguments -> dottedName name <> "(" <> comma (render 0 <$> arguments) <> ")"
+        Tr.Attribute name receiver -> render 110 receiver <> "." <> name
+        Tr.DocExpr body -> render context body
+        -- Qualifier execution is retained in full for now. Per-iteration
+        -- suppression here is deliberately limited to matrix comprehensions.
+        Tr.ListComp body qualifiers execution ->
+            parenthesise (context > 5)
+                (prettyP (E.ListComp body qualifiers) <> " ▽ " <> render 0 execution)
+        Tr.DictComp key value qualifiers execution ->
+            parenthesise (context > 5)
+                (prettyP (E.DictComp key value qualifiers) <> " ▽ " <> render 0 execution)
+
+    applicationText context application = case application of
+        Tr.Closure function arguments body ->
+            parenthesise (context > 10)
+                (call function arguments <>
+                    if calleeContainsVisible state (reference <$> application) then
+                        " ▽ " <> render 0 body
+                    else " ▷")
+        -- Fluid desugars infix |quot| into this primitive application.
+        Tr.Primitive "quot" _ (left : right : Nil) ->
+            binary context (Binary E.FloorDiv) "quot" left right
+        Tr.Primitive _ function arguments ->
+            parenthesise (context > 10) (call function arguments)
+        Tr.Partial function arguments ->
+            parenthesise (context > 10) (call function arguments)
+        Tr.Constructor name _ arguments ->
+            parenthesise (context > 10) (dottedName name <> " " <> argumentsText arguments)
+
+    call function arguments = render 110 function <> " " <> argumentsText arguments
+
+    argumentsText = case _ of
+        argument : Nil -> render 110 argument
+        arguments -> "(" <> comma (render 0 <$> arguments) <> ")"
+
+    iteration term =
+        if containsVisible state (reference term) then "▽" <> render 0 term
+        else "▷"
+
+    indexText (Rule _ (Tr.ExprTrace (Tr.TupleLiteral indices))) = comma (render 0 <$> indices)
+    indexText term = render 0 term
+
+    binary context op operator left right =
+        let
+            priority = precedence op
+            leftContext = case assoc op of
+                AssocLeft -> priority
+                _ -> priority + 1
+            rightContext = case assoc op of
+                AssocRight -> priority
+                _ -> priority + 1
+        in parenthesise (context > priority)
+            (render leftContext left <> " " <> operator <> " " <> render rightContext right)
+
+    shortCircuit context op operator left skipped =
+        parenthesise (context > precedence op)
+            (render (precedence op + 1) left <> " " <> operator <> " " <> source skipped)
+
+    statementText = case _ of
+        Tr.Return value -> "return " <> render 0 value
+        Tr.IfTaken conditions branch -> "if " <> comma (render 0 <$> conditions) <> ": " <> render 0 branch
+        Tr.IfSkipped conditions -> "if " <> comma (render 0 <$> conditions) <> ": <not taken>"
+        Tr.MatchTaken value pattern branch ->
+            "match " <> render 0 value <> " as " <> prettyP pattern <> ": " <> render 0 branch
+        Tr.MatchFailed value -> "match " <> render 0 value <> ": <no match>"
+        Tr.Declare name -> "declare " <> name
+        Tr.Assign pattern value -> prettyP pattern <> " = " <> render 0 value
+        Tr.DefRegion definitions -> "def " <> comma (Dict.toArrayWithKey (\name _ -> name) definitions)
+        Tr.Pass -> "pass"
+        Tr.ExprStmt value -> render 0 value
+        Tr.AssertPassed condition -> "assert " <> render 0 condition
+        Tr.Dataclass name -> "dataclass " <> dottedName name
+        Tr.TypeAlias name _ ty -> "type " <> name <> " = " <> prettyP ty
+        Tr.SeqFull first second -> render 0 first <> "; " <> render 0 second
+        Tr.SeqReturned first _ -> render 0 first
+
+    qualifierText = case _ of
+        Tr.GeneratorTrace value branches ->
+            "generator " <> render 0 value <> " [" <>
+                comma (maybe "<pattern failed>" (render 0) <$> branches) <> "]"
+        Tr.GuardPassed condition rest -> "guard " <> render 0 condition <> "; " <> render 0 rest
+        Tr.GuardFailed condition -> "guard " <> render 0 condition <> " <failed>"
+        Tr.DeclTrace value rest -> "bind " <> render 0 value <> "; " <> render 0 rest
+        Tr.ListYield { body } -> render 0 body
+        Tr.DictYield { body: Pair key value } -> render 0 key <> ": " <> render 0 value
+
+-- Higher numbers bind more tightly. Calls with execution markers bind loosely
+-- so an application used inside an arithmetic expression is parenthesised.
+precedence :: Operator -> Int
+precedence op = 20 + 10 * prec op
+
+symbol :: E.Binop -> String
+symbol E.Mul = "×"
+symbol op = binopSymbol op
+
+reference :: forall v. TraceTerm v -> Tr.TraceRef
+reference (Hole ref) = ref
+reference (Rule ref _) = ref
+
+parenthesise :: Boolean -> String -> String
+parenthesise true text = "(" <> text <> ")"
+parenthesise false text = text
+
+comma :: forall f. Foldable f => f String -> String
+comma = intercalate ", "
+
+tuple :: List String -> String
+tuple elements = "(" <> comma elements <> (if List.length elements == 1 then "," else "") <> ")"
+
+-- These fragments are retained source syntax, not executed premises.
+source :: E.Expr -> String
+source expression = "(" <> prettyP expression <> ")"
