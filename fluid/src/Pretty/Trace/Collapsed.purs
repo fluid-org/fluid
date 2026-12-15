@@ -1,4 +1,4 @@
-module Pretty.Trace.Collapsed (renderCollapsed) where
+module Pretty.Trace.Collapsed (renderCollapsed, renderCollapsedWithBindings, renderExplanation) where
 
 import Prelude
 import Bind (dottedName)
@@ -6,36 +6,64 @@ import Data.Array as Array
 import Data.Foldable (class Foldable, intercalate)
 import Data.List (List(..), (:))
 import Data.List as List
-import Data.Maybe (maybe)
+import Data.Map as Map
+import Data.Maybe (Maybe(..), maybe)
+import DepGraph (DepGraph)
 import Dict as Dict
 import Expr as E
 import Operator (Operator(..), assoc, binopSymbol, prec, unopSymbol)
 import Parsing.Expr (Assoc(..))
+import Path (Position)
 import Pretty (prettyP)
+import Pretty.Trace.Tree (valueAt, valueSummary)
 import Trace as Tr
 import Trace.Explain (ExplanationState, calleeContainsVisible, containsVisible)
 import Trace.Term (TraceTerm(..))
+import Util ((×))
 import Util.Pair (Pair(..))
+import Val (Val(..))
+import Val as V
 
--- Render an already assembled explanation. Suppression changes only its display;
--- the term and execution references remain available for later inspection.
 renderCollapsed :: forall v. ExplanationState -> TraceTerm v -> String
-renderCollapsed state = render 0
+renderCollapsed = renderUsing (\_ name -> name)
+
+-- Render one explanation node
+renderExplanation :: forall s. DepGraph Val s -> ExplanationState -> Position -> TraceTerm (Val Unit) -> String
+renderExplanation g state (a × path) term =
+    renderCollapsedWithBindings g state term <> case Map.lookup a g.vals of
+        Just value -> " ⇓ " <> valueSummary (valueAt value path)
+        Nothing -> ""
+
+-- Annotate recorded reads, not names looked up in a final environment
+renderCollapsedWithBindings :: forall s. DepGraph Val s -> ExplanationState -> TraceTerm (Val Unit) -> String
+renderCollapsedWithBindings g = renderUsing annotate
+    where
+    annotate (Tr.ValueRef (a × Nil)) name = case Map.lookup a g.vals of
+        Just value@(Val _ base) -> case base of
+            V.Fun _ -> name
+            V.Module _ -> name
+            V.TypeAlias _ _ -> name
+            _ -> name <> "{" <> valueSummary value <> "}"
+        Nothing -> name
+    annotate _ name = name
+
+renderUsing :: forall v. (Tr.TraceRef -> String -> String) -> ExplanationState -> TraceTerm v -> String
+renderUsing annotate state = render 0
     where
     render :: Int -> TraceTerm v -> String
-    render _ (Hole _) = "·"
-    render context (Rule _ trace) = case trace of
-        Tr.ExprTrace expression -> expressionText context expression
+    render _ (Hole ref) = annotate ref "·"
+    render context (Rule ref trace) = case trace of
+        Tr.ExprTrace expression -> expressionText ref context expression
         Tr.AppTrace application -> applicationText context application
         Tr.StmtTrace statement -> statementText statement
         Tr.QualifierTrace qualifier -> qualifierText qualifier
 
-    expressionText context = case _ of
-        Tr.Variable name -> name
+    expressionText ref context = case _ of
+        Tr.Variable name -> annotate ref name
         Tr.Literal literal -> prettyP literal
         Tr.ImLiteral coefficient -> prettyP (E.Imaginary coefficient)
         Tr.Type ty -> prettyP ty
-        Tr.ModMember name member -> dottedName name <> "." <> member
+        Tr.ModMember name member -> annotate ref (dottedName name <> "." <> member)
         Tr.Binary op left right -> binary context (Binary op) (symbol op) left right
         Tr.Unary op argument ->
             let priority = precedence (Unary op)

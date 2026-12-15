@@ -21,7 +21,7 @@ import Module (prepConfig, throwParseFailure)
 import Path (Position, Step(..), Vertex(..))
 import Pretty (prettyP)
 import Pretty.Trace.Tree (renderTrace)
-import Pretty.Trace.Collapsed (renderCollapsed)
+import Pretty.Trace.Collapsed (renderCollapsed, renderCollapsedWithBindings, renderExplanation)
 import Test.Util (TestSuite, checkPretty)
 import Trace as Tr
 import Trace.Term (TraceTerm(..), holes, traceToTerm)
@@ -406,9 +406,73 @@ traceTests =
         let state = explanationState ev.g Set.empty
         checkPretty "(matrix_sum (interMatrix (m_, n_) ▷) ▷) quot area"
            (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
+   , "trace/inline bindings retain captured values" × do
+        ev <- evaluate "from typing import Callable\ndef make(x: int) -> Callable[[int], int]:\n   return lambda y: x * y\nfirst: Callable[[int], int] = make(2)\nsecond: Callable[[int], int] = make(5)\nfirst(3)\n" "6"
+        checkBodyBindings ev (Tr.ValueRef (ev.out × Nil)) "x{2} × y{3}"
+   , "trace/inline bindings distinguish repeated calls" × do
+        ev <- evaluate "def sq(x: int) -> int:\n   return x * x\n(sq(2), sq(5))\n" "(4, 25)"
+        case traceAt ev (Tr.ValueRef (ev.out × Nil)) of
+           Just (Tr.ExprTrace (Tr.TupleLiteral (first : second : Nil))) -> do
+              checkBodyBindings ev first "x{2} × x{2}"
+              checkBodyBindings ev second "x{5} × x{5}"
+           _ -> failTrace ev "Expected two recorded applications"
+   , "trace/inline bindings distinguish comprehension iterations" × do
+        ev <- evaluate "xs: list[int] = [x * x for x in range(0, 4)]\nxs\n" "[0, 1, 4, 9]"
+        let state = explanationState ev.g Set.empty
+        checkPretty "x{1} × x{1}"
+           (renderCollapsedWithBindings ev.g state (explainAt ev.g state (ev.out × (Element 1 : Nil))))
+        checkPretty "x{3} × x{3}"
+           (renderCollapsedWithBindings ev.g state (explainAt ev.g state (ev.out × (Element 3 : Nil))))
+   , "trace/inline bindings respect parameter scope" × do
+        ev <- evaluate "x: int = 99\ndef sq(x: int) -> int:\n   return x * x\nsq(2)\n" "4"
+        let state = explanationState ev.g Set.empty
+        case traceAt ev (Tr.ValueRef (ev.out × Nil)) of
+           Just (Tr.ExprTrace (Tr.App (Tr.Closure _ _ bodyRef))) -> do
+              returned <- returnBody ev bodyRef
+              checkPretty "x{2} × x{2}"
+                 (renderCollapsedWithBindings ev.g state (contractHidden ev.g state (Hole returned)))
+           _ -> failTrace ev "Expected closure application"
+   , "trace/inline bindings annotate visible references" × do
+        ev <- evaluate (square <> "sq(@doc(\"argument\") 3)\n") "9"
+        let state = explanationState ev.g (Map.keys ev.g.docs)
+        checkPretty "sq ·{3} ▷"
+           (renderCollapsedWithBindings ev.g state (explainAt ev.g state (ev.out × Nil)))
+   , "trace/inline bindings bound container previews" × do
+        ev <- evaluate "xs: list[int] = [1, 2, 3, 4, 5]\nlen(xs)\n" "5"
+        let state = explanationState ev.g Set.empty
+        checkPretty "len xs{[1, 2, 3, …] (5 items)}"
+           (renderCollapsedWithBindings ev.g state (explainAt ev.g state (ev.out × Nil)))
+   , "trace/explanation node displays selected result" × do
+        ev <- evaluate "xs: list[int] = [2, 5]\nxs\n" "[2, 5]"
+        let state = explanationState ev.g Set.empty
+        let selected = ev.out × (Element 1 : Nil)
+        checkPretty "5 ⇓ 5"
+           (renderExplanation ev.g state selected (explainAt ev.g state selected))
+        -- The same renderer handles an expanded hole independently of its parent.
+        checkPretty "·{[2, 5]} ⇓ [2, 5]"
+           (renderExplanation ev.g state (ev.out × Nil) (Hole (Tr.ValueRef (ev.out × Nil))))
+   , "trace/explanation node displays call result" × do
+        ev <- evaluate (square <> "sq(3)\n") "9"
+        let state = explanationState ev.g Set.empty
+        checkPretty "sq 3 ▷ ⇓ 9"
+           (renderExplanation ev.g state (ev.out × Nil) (explainAt ev.g state (ev.out × Nil)))
+   , "trace/inline bindings quote string values" × do
+        ev <- evaluate "s: str = \"a{b}\"\nlen(s)\n" "4"
+        let state = explanationState ev.g Set.empty
+        checkPretty "len s{\"a{b}\"}"
+           (renderCollapsedWithBindings ev.g state (explainAt ev.g state (ev.out × Nil)))
    ]
    where
    square = "def sq(z: int) -> int:\n   return z * z\n"
+
+   checkBodyBindings :: Eval -> Tr.TraceRef -> String -> m Unit
+   checkBodyBindings ev ref expected = case traceAt ev ref of
+      Just (Tr.ExprTrace (Tr.App (Tr.Closure _ _ bodyRef))) -> do
+         returned <- returnBody ev bodyRef
+         let state = explanationState ev.g Set.empty
+         checkPretty expected
+            (renderCollapsedWithBindings ev.g state (contractHidden ev.g state (Hole returned)))
+      _ -> failTrace ev "Expected closure application"
 
    -- Same image and first kernel as linked_outputs/convolution.fld. Document
    -- the call result so its producer remains the interMatrix application.
