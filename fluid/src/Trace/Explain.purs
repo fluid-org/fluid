@@ -1,8 +1,9 @@
 module Trace.Explain where
 
 import Prelude
+import Control.Monad.Rec.Class (Step(..), tailRecM)
 import Control.Monad.State (State, execState, gets, modify_)
-import Data.Foldable (or, traverse_)
+import Data.Foldable (or)
 import Data.List (List(..))
 import Data.List as List
 import Data.Map (Map)
@@ -26,13 +27,21 @@ type ExplanationState =
 explanationState :: forall f s. DepGraph f s -> Set Vertex -> ExplanationState
 explanationState g visible = { visible, containsVisible: computeContainsVisible g visible }
 
--- Memoise each vertex during a rebuild. Recorded execution references are acyclic.
--- Traverse execution premises, not reuse/dependency links to external values.
+--traverses traces, memoised results
+--traverse_ over larger vertex sets overflowed JS stack:
+--each State sequencing wrapper waits for remaining actions to finish, even after its own vertex has been processed
+--hence switched to tailRecM for stack-safe outer recursive loop
 computeContainsVisible :: forall f s. DepGraph f s -> Set Vertex -> Map Vertex Boolean
 computeContainsVisible g visible =
-    execState (traverse_ visitVertex vertices) Map.empty
+    execState (tailRecM visitNext (Set.toUnfoldable vertices :: List Vertex)) Map.empty
     where
     vertices = Set.union (Map.keys g.vals) (Map.keys g.traces)
+
+    visitNext :: List Vertex -> State (Map Vertex Boolean) (Step (List Vertex) Unit)
+    visitNext Nil = pure (Done unit)
+    visitNext (Cons a rest) = do
+        _ <- visitVertex a
+        pure (Loop rest)
 
     visitVertex :: Vertex -> State (Map Vertex Boolean) Boolean
     visitVertex a = do
