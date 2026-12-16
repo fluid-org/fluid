@@ -5,6 +5,7 @@ import Prelude hiding (absurd, compare)
 import App.Util (SelStates, SelectionType(..), Selector, SetSel, getPersistent, unselected)
 import App.Util.Selector (ObjArg, objArg)
 import Data.Array as A
+import Data.Either (Either(..), either)
 import Data.Foldable (any, minimum)
 import Data.Map as Map
 import Data.Set (Set)
@@ -18,17 +19,19 @@ import Data.String (Pattern(..), codePointFromChar, drop, length, null, split) a
 import Data.String.CodePoints (takeWhile) as S
 import Data.Tuple (fst)
 import Effect.Exception (Error)
-import Eval (Eval, documentedAs, evalProgram, visibleGraph)
-import DepGraph (DepGraph, Labelling, bwd, fwd, selected)
+import Eval (Eval, documentedAs, evalProgram, visible, visibleGraph)
+import DepGraph (DepGraph, Labelling, bwd, fwd, paths, positions, selected)
 import File (File, Folder(..), loadFile)
 import Lattice (class BotOf, class MeetSemilattice, class Neg, DepKind(..), botOf, 𝔹)
 import Module (Config, prepConfig, throwParseFailure)
 import Parse (parseProgram)
 import Path (Path, Vertex)
 import Pretty (class Pretty, compare, prettyP)
+import Pretty.Trace.Collapsed (renderCollapsed)
 import SExpr (Stmt) as SE
 import Test.Benchmark.Util (BenchRow, benchmark, divRow, recordDepGraphSize, recordVisibleGraphSize)
 import Test.Util.Debug (timing)
+import Trace.Explain (explainAt, explanationState)
 import Util (type (×), AffError, EffectError, assertWith, check, error, log', throw, throwLeft, withMsg, (!), (×))
 import Util.Map (get, maplet)
 import Val (class MonadProgram, Val, ValWithDoc(..), moduleStore, val, valAt)
@@ -64,10 +67,12 @@ data VertexSpec
    | Intermediate Int -- index among documented vertices of the program, in evaluation order
    | Doc VertexSpec
 
--- Selection and expected dependence, as given by showDeps: data ⸨ ⸩, control ⟪ ⟫.
+-- Dependence queries use showDeps: data ⸨ ⸩, control ⟪ ⟫.
+-- Collapsed queries inspect one value position without changing visibility.
 data Query
    = Bwd VertexSpec (ObjArg -> Selector Val) String
    | Fwd VertexSpec (ObjArg -> Selector Val) String
+   | Collapsed VertexSpec Path String
 
 type DepSpec = { file :: String, queries :: Array Query }
 
@@ -75,6 +80,7 @@ depName :: String -> Query -> String
 depName file = case _ of
    Bwd vertex _ _ -> file <> ", bwd from " <> name vertex
    Fwd vertex _ _ -> file <> ", fwd from " <> name vertex
+   Collapsed vertex path _ -> file <> ", collapsed at " <> name vertex <> " " <> show path
    where
    name = case _ of
       Output -> "output"
@@ -130,12 +136,18 @@ testDep file query = do
       { depGraph } <- moduleStore
       eval <- benchmark "Dep" \_ -> evalProgram inputs classes e
       graph <- benchmark "Visible" \_ -> pure (visibleGraph eval)
-      deps × expect <- benchmark "Query" \_ -> pure case query of
-         Bwd vertex δv expect' -> bwd graph (selection depGraph eval vertex δv) × expect'
-         Fwd vertex δv expect' -> fwd graph (selection depGraph eval vertex δv) × expect'
+      result × expect <- benchmark "Query" \_ -> case query of
+         Bwd vertex δv expect' -> pure (Left (bwd graph (selection depGraph eval vertex δv)) × expect')
+         Fwd vertex δv expect' -> pure (Left (fwd graph (selection depGraph eval vertex δv)) × expect')
+         Collapsed vertex path expect' -> do
+            let p = vertexOf depGraph eval vertex
+            check (any (fst >>> (_ == path)) (positions (paths (valAt eval.g p))))
+               ("Collapsed query has no value at path " <> show path)
+            let state = explanationState eval.g (visible eval)
+            pure (Right (renderCollapsed state (explainAt eval.g state (p × path))) × expect')
       recordDepGraphSize eval.g
       recordVisibleGraphSize graph
-      withMsg "expect" $ checkPretty expect (showDeps eval deps)
+      withMsg "expect" $ checkPretty expect (either (showDeps eval) identity result)
 
 -- Persistent selection made by δv on the output.
 selectOn :: forall a. (ObjArg -> Selector Val) -> ObjArg -> Val a -> Val 𝔹

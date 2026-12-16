@@ -3,13 +3,52 @@ module Test.Specs.Dependence where
 import Prelude
 
 import App.Util.Selector (dict, dictKey, dictVal, listElement, list, matrixElement, select, tupleElement, select', (>.>))
+import Data.List (List(..), (:))
+import Path (Step(..))
 
 import Types.Defs (cParagraph, f_fragments)
 import Test.Util (DepSpec, Query(..), VertexSpec(..))
 
 dep_cases :: Array DepSpec
 dep_cases =
-   [ { file: "dependence/var.fld"
+   [ { file: "dependence/collapsed/sq.fld"
+     , queries:
+          [ Collapsed Output Nil "sq · ▷"
+          , Collapsed (Input "argument") Nil "3"
+          , Bwd Output (\_ -> select) "⸨3⸩\n⸨9⸩"
+          ]
+     }
+   , { file: "dependence/collapsed/sq_body.fld"
+     , queries:
+          [ Collapsed Output Nil "sq 3 ▽ return ·"
+          , Collapsed (Input "product") Nil "z × z"
+          ]
+     }
+   , { file: "dependence/collapsed/lookup_alias.fld"
+     , queries:
+          [ Collapsed Output Nil "·[1]"
+          ]
+     }
+   , { file: "dependence/collapsed/lookup_nested.fld"
+     , queries:
+          [ Collapsed Output (Element 0 : Element 0 : Nil) "·[1]"
+          ]
+     }
+   , { file: "dependence/collapsed/operator_grouping.fld"
+     , queries:
+          [ Collapsed Output (Element 0 : Nil) "(1 + 2) × 3"
+          , Collapsed Output (Element 1 : Nil) "10 - (3 - 1)"
+          , Collapsed Output (Element 2 : Nil) "2 ** 3 ** 2"
+          , Collapsed Output (Element 3 : Nil) "(-2) ** 2"
+          ]
+     }
+   , { file: "dependence/collapsed/documented_yields.fld"
+     , queries:
+          [ Collapsed Output Nil
+               "[@doc(\"square\") x * x for x in range(0, 3)] ▽ generator builtins.range(0, 3) [▽·, ▽·, ▽·]"
+          ]
+     }
+   , { file: "dependence/var.fld"
      , queries:
           [ Bwd Output (\_ -> listElement 0 select) "[⸨1⸩, 2]\n[⸨1⸩, 2]"
           , Fwd (Input "x") (\_ -> listElement 1 select) "[1, ⸨2⸩]\n[1, ⸨2⸩]"
@@ -336,7 +375,13 @@ dep_cases =
      }
    , { file: "dependence/convolution/intermediate.fld"
      , queries:
-          [ Bwd (Intermediate 4) (\_ -> matrixElement 1 1 select)
+          [ Collapsed Output (MatrixElement 2 2 : Nil)
+               "(matrix_sum (inter_matrix (m, n) ▽ return ·) ▷) quot (k_i × k_j)"
+          , Collapsed (Intermediate 4) Nil
+               "[| ▷, ▷, ▷, ▷, ▷, ▷, ▷, ▷, ▷ |]"
+          , Collapsed (Intermediate 4) (MatrixElement 1 1 : Nil)
+               "(lookup (m + i - half_i, n + j - half_j, ·) ▷) × ·[i, j]"
+          , Bwd (Intermediate 4) (\_ -> matrixElement 1 1 select)
                """
                ⟪-2, -1, 0,
                -1, ⸨1⸩, 1,

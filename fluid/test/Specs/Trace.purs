@@ -308,16 +308,6 @@ traceTests =
               case traceAt ev (Tr.ValueRef (producerAt ev selected)) of
                  Just (Tr.ExprTrace (Tr.Literal (Int 1))) -> pure unit
                  _ -> failTrace ev "Attribute explanation changed ultimate producer lookup"
-   , "trace/explanation root follows alias to lookup" × do
-        ev <- evaluate "xs: list[int] = @doc(\"xs\") [3, 7]\ny: int = xs[1]\ny\n" "7"
-        let state = explanationState ev.g (Map.keys ev.g.docs)
-        checkPretty "·[1]" (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
-   , "trace/explanation root follows nested storage to lookup" × do
-        ev <- evaluate "xs: list[int] = @doc(\"xs\") [3, 7]\na: list[int] = [xs[1]]\nb: list[list[int]] = [a]\nb\n" "[[7]]"
-        let
-           state = explanationState ev.g (Map.keys ev.g.docs)
-           selected = ev.out × (Element 0 : Element 0 : Nil)
-        checkPretty "·[1]" (renderCollapsed state (explainAt ev.g state selected))
    , "trace/explanation root follows comprehension entry to lookup" × do
         ev <- evaluate "xs: list[int] = @doc(\"xs\") [3, 7]\n[xs[i] for i in range(0, 2)]\n" "[3, 7]"
         let
@@ -401,24 +391,6 @@ traceTests =
            _ -> failTrace ev "Expected selected entry's addition"
         check (revealed.visible == Set.singleton producer)
            "Transient explanation changed the visibility boundaries"
-   , "trace/collapsed closure suppression" × do
-        ev <- evaluate (square <> "sq(@doc(\"argument\") 3)\n") "9"
-        let state = explanationState ev.g (Map.keys ev.g.docs)
-        checkPretty "sq · ▷" (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
-   , "trace/collapsed retained closure body" × do
-        ev <- evaluate "def sq(z: int) -> int:\n   return @doc(\"product\") (z * z)\nsq(3)\n" "9"
-        let state = explanationState ev.g (Map.keys ev.g.docs)
-        checkPretty "sq 3 ▽ return ·" (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
-   , "trace/collapsed operator grouping" × do
-        for_
-           [ "(1 + 2) * 3\n" × ("9" × "(1 + 2) × 3")
-           , "10 - (3 - 1)\n" × ("8" × "10 - (3 - 1)")
-           , "2 ** 3 ** 2\n" × ("512" × "2 ** 3 ** 2")
-           , "(-2) ** 2\n" × ("4" × "(-2) ** 2")
-           ] \(program × (value × expected)) -> do
-              ev <- evaluate program value
-              let state = explanationState ev.g Set.empty
-              checkPretty expected (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
    , "trace/collapsed matrix iteration suppression" × do
         ev <- evaluate "def make() -> Matrix[int]:\n   return [| i * 3 + j for (i, j) in (3, 3) |]\nmake()\n"
            "0, 1, 2,\n3, 4, 5,\n6, 7, 8"
@@ -446,11 +418,6 @@ traceTests =
            producer × _ = producerAt ev (ev.out × (Element 1 : Nil))
            state = explanationState ev.g (Set.singleton producer)
         checkPretty "[x * x for x in range(0, 3)] ▽ generator builtins.range(0, 3) [▷, ▽·, ▷]"
-           (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
-   , "trace/collapsed list comprehension retains documented yields" × do
-        ev <- evaluate "[@doc(\"square\") (x * x) for x in range(0, 3)]\n" "[0, 1, 4]"
-        let state = explanationState ev.g (Map.keys ev.g.docs)
-        checkPretty "[@doc(\"square\") x * x for x in range(0, 3)] ▽ generator builtins.range(0, 3) [▽·, ▽·, ▽·]"
            (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
    , "trace/collapsed nested comprehension retains filtered iteration" × do
         ev <- evaluate "[x * 10 + y for x in range(0, 2) for y in range(0, 2) if y > 0]\n" "[1, 11]"

@@ -1,0 +1,4 @@
+def sq(z: int) -> int:
+   return @doc("product") (z * z)
+
+sq(3)

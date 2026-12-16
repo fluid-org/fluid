@@ -1,0 +1,4 @@
+def sq(z: int) -> int:
+   return z * z
+
+sq(@doc("argument") 3)

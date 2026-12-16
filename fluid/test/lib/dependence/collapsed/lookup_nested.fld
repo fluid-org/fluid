@@ -1,0 +1,4 @@
+xs: list[int] = @doc("xs") [3, 7]
+a: list[int] = [xs[1]]
+b: list[list[int]] = [a]
+b
