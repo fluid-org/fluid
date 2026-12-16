@@ -91,14 +91,18 @@ renderUsing annotate state = render 0
         Tr.ObjectConstructor name arguments -> dottedName name <> "(" <> comma (render 0 <$> arguments) <> ")"
         Tr.Attribute name receiver -> render 110 receiver <> "." <> name
         Tr.DocExpr body -> render context body
-        -- Qualifier execution is retained in full for now. Per-iteration
-        -- suppression here is deliberately limited to matrix comprehensions.
+        -- Keep the source once; expose qualifier execution only when it
+        -- contains visible values, suppressing its hidden iteration branches.
         Tr.ListComp body qualifiers execution ->
             parenthesise (context > 5)
-                (prettyP (E.ListComp body qualifiers) <> " ▽ " <> render 0 execution)
+                (prettyP (E.ListComp body qualifiers) <> executionText execution)
         Tr.DictComp key value qualifiers execution ->
             parenthesise (context > 5)
-                (prettyP (E.DictComp key value qualifiers) <> " ▽ " <> render 0 execution)
+                (prettyP (E.DictComp key value qualifiers) <> executionText execution)
+
+    executionText execution =
+        if containsVisible state (reference execution) then " ▽ " <> render 0 execution
+        else " ▷"
 
     applicationText context application = case application of
         Tr.Closure function arguments body ->
@@ -167,7 +171,7 @@ renderUsing annotate state = render 0
     qualifierText = case _ of
         Tr.GeneratorTrace value branches ->
             "generator " <> render 0 value <> " [" <>
-                comma (maybe "<pattern failed>" (render 0) <$> branches) <> "]"
+                comma (maybe "<pattern failed>" iteration <$> branches) <> "]"
         Tr.GuardPassed condition rest -> "guard " <> render 0 condition <> "; " <> render 0 rest
         Tr.GuardFailed condition -> "guard " <> render 0 condition <> " <failed>"
         Tr.DeclTrace value rest -> "bind " <> render 0 value <> "; " <> render 0 rest

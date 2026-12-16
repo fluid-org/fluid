@@ -5,7 +5,6 @@ import Control.Monad.Rec.Class (Step(..), tailRecM)
 import Control.Monad.State (State, execState, gets, modify_)
 import Data.Foldable (or)
 import Data.List (List(..))
-import Data.List as List
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
@@ -75,51 +74,71 @@ calleeContainsVisible state = case _ of
     Tr.Closure _ _ bodyRef -> containsVisible state bodyRef
     _ -> false
 
-isProducerBoundary :: forall v. Tr.Trace v Tr.TraceRef -> Boolean
-isProducerBoundary = case _ of
-    Tr.ExprTrace (Tr.App _) -> true
-    Tr.ExprTrace (Tr.CondTrue _ _ _) -> true
-    Tr.ExprTrace (Tr.CondFalse _ _ _) -> true
-    Tr.AppTrace _ -> true
-    _ -> false
-
-isProducerVertex :: forall f s. DepGraph f s -> Vertex -> Boolean
-isProducerVertex g a = case Map.lookup a g.traces of
-   Just trace -> isProducerBoundary trace
-   Nothing -> false
-
-findProducerUntil
+--follow reuses until the caller's stopping condition, NoReuse or Tupling
+resolveReusesUntil
    :: forall f s
     . DepGraph f s
    -> (Position -> Boolean)
    -> Position
    -> Position
-findProducerUntil g stop position@(a × path)
+resolveReusesUntil g stop position@(a × path)
    | stop position = position
    | otherwise =
-        let
-           _ × (θ × _) = get a g.edges
+        let _ × (θ × _) = get a g.edges
         in case restructuringAtPath path θ of
-            Reuse _ source -> findProducerUntil g stop source
+            Reuse _ source -> resolveReusesUntil g stop source
             NoReuse _ -> position
             Tupling _ _ -> position
 
-isProducerPosition :: forall f s. DepGraph f s -> Position -> Boolean
-isProducerPosition g (a × path) = List.null path && isProducerVertex g a
+--initial inspection preserves lookup operations as well as producer boundaries
+isExplanationRoot :: forall f s. DepGraph f s -> Position -> Boolean
+isExplanationRoot g (a × Nil) = case Map.lookup a g.traces of
+    Just (Tr.ExprTrace (Tr.App _)) -> true
+    Just (Tr.ExprTrace (Tr.ListComp _ _ _)) -> true
+    Just (Tr.ExprTrace (Tr.DictComp _ _ _ _)) -> true
+    Just (Tr.ExprTrace (Tr.CondTrue _ _ _)) -> true
+    Just (Tr.ExprTrace (Tr.CondFalse _ _ _)) -> true
+    Just (Tr.ExprTrace (Tr.Subscript _ _)) -> true
+    Just (Tr.ExprTrace (Tr.Attribute _ _)) -> true
+    Just (Tr.AppTrace _) -> true
+    _ -> false
+isExplanationRoot _ _ = false
+
+--premise resolution searches through lookups for visible values
+--producer boundaries stop that search, but become holes only if visible
+--e.g. 
+--   x: int = @doc("x") (2 + 3)
+--   xs: list[int] = [1, x, 9]
+--   xs[1] * 2
+--explanation is ·{5} × 2 ⇓ 10, in this implementation we hide the subscript operation
+--and hence lose the retrieval route
+isPremiseBoundary
+   :: forall f s
+    . DepGraph f s
+   -> Set Vertex
+   -> Position
+   -> Boolean
+isPremiseBoundary g visible (a × Nil) =
+    Set.member a visible || case Map.lookup a g.traces of
+        Just (Tr.ExprTrace (Tr.App _)) -> true
+        Just (Tr.ExprTrace (Tr.ListComp _ _ _)) -> true
+        Just (Tr.ExprTrace (Tr.DictComp _ _ _ _)) -> true
+        Just (Tr.ExprTrace (Tr.CondTrue _ _ _)) -> true
+        Just (Tr.ExprTrace (Tr.CondFalse _ _ _)) -> true
+        Just (Tr.AppTrace _) -> true
+        _ -> false
+isPremiseBoundary _ _ _ = false
 
 isVisibleRoot :: Set Vertex -> Position -> Boolean
-isVisibleRoot visible (a × path) = List.null path && Set.member a visible
-
---follows reuses until it reaches a producer boundary, or stops at NoReuse or Tupling
-findProducer :: forall f s. DepGraph f s -> Position -> Position
-findProducer g = findProducerUntil g (isProducerPosition g)
+isVisibleRoot visible (a × Nil) = Set.member a visible
+isVisibleRoot _ _ = false
 
 --CURRENTLY STMT TRACES NEVER VISIBLE
---open the root’s trace, even if the root is visible
---for each trace premise (*):
---  resolve value premises through reuses, stopping at a visible position, a producer boundary, or a restructuring that is not Reuse
---  if the resolved premise is visible, leave a hole pointing to it
---  otherwise, or for statements, incorporate the original premise's trace, go back to (*)
+--open the root's trace, even if the root is visible
+--for each trace premise:
+--  resolve value reuses to a visible value or producer boundary
+--  if the resolved value is visible, leave a hole pointing to it
+--  otherwise open the original premise, preserving its operations
 --no recorded trace = leave as hole
 contractHidden
    :: forall f s
@@ -129,13 +148,7 @@ contractHidden
    -> TraceTerm (f Unit)
 contractHidden g state = assemble
     where
-    --after root exposure, going into each premise we want to stop at either
-    --  a visible value, then leave Hole
-    --  a producer
-    stop position = isVisibleRoot state.visible position || isProducerPosition g position
-
     assemble (Hole ref) = case traceAt g ref of
-        --open the Hole up one level and run assemble on it
         Just tr -> assemble (traceToTerm ref tr)
         Nothing -> Hole ref
     assemble (Rule ref tr) = Rule ref (premise <$> tr)
@@ -147,20 +160,22 @@ contractHidden g state = assemble
                 Rule ref _ -> ref
 
             resolved = case original of
-                Tr.ValueRef position -> Tr.ValueRef (findProducerUntil g stop position)
+                Tr.ValueRef position ->
+                    Tr.ValueRef
+                        (resolveReusesUntil g
+                            (isPremiseBoundary g state.visible)
+                            position)
                 Tr.StmtRef _ -> original
 
-            boundary = case resolved of
+            visible = case resolved of
                 Tr.ValueRef position -> isVisibleRoot state.visible position
                 Tr.StmtRef _ -> false
         in
-            if boundary then Hole resolved --visible
+            if visible then Hole resolved
             else assemble term
 
 explainAt :: forall f s. DepGraph f s -> ExplanationState -> Position -> TraceTerm (f Unit)
 explainAt g state selected =
-    let
-        producer × _ = findProducer g selected
-        root = Tr.ValueRef (producer × Nil)
-    in contractHidden g state (Hole root)
+    let root = resolveReusesUntil g (isExplanationRoot g) selected
+    in contractHidden g state (Hole (Tr.ValueRef root))
 

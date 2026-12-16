@@ -25,7 +25,7 @@ import Pretty.Trace.Collapsed (renderCollapsed, renderCollapsedWithBindings, ren
 import Test.Util (TestSuite, checkPretty)
 import Trace as Tr
 import Trace.Term (TraceTerm(..), holes, traceToTerm)
-import Trace.Explain (calleeContainsVisible, containsVisible, contractHidden, explainAt, explanationState, findProducer, findProducerUntil, isVisibleRoot)
+import Trace.Explain (calleeContainsVisible, containsVisible, contractHidden, explainAt, explanationState, isExplanationRoot, isPremiseBoundary, isVisibleRoot, resolveReusesUntil)
 import Types as T
 import Util (check, (×))
 import Val (class MonadProgram, Val, moduleStore, valAt)
@@ -242,7 +242,7 @@ traceTests =
    , "trace/producer preserves whole closure call" × do
         ev <- evaluate (square <> "sq(3)\n") "9"
         let selected = ev.out × Nil
-        check (findProducer ev.g selected == selected)
+        check (producerAt ev selected == selected)
            "Producer search skipped the selected closure call"
         case explainAt ev.g (explanationState ev.g Set.empty) selected of
            Rule root (Tr.ExprTrace (Tr.App (Tr.Closure _ _ _))) ->
@@ -252,7 +252,7 @@ traceTests =
         ev <- evaluate (square <> "x: int = sq(3)\na: list[int] = [x]\nb: list[list[int]] = [a]\nb\n") "[[9]]"
         let
            selected = ev.out × (Element 0 : Element 0 : Nil)
-           producer = findProducer ev.g selected
+           producer = producerAt ev selected
         checkProducerCall ev producer
         case explainAt ev.g (explanationState ev.g Set.empty) selected of
            Rule root (Tr.ExprTrace (Tr.App (Tr.Closure _ _ _))) ->
@@ -263,18 +263,68 @@ traceTests =
         let
            whole = ev.out × Nil
            entry = ev.out × (Element 0 : Nil)
-           producer = findProducer ev.g entry
-        check (findProducer ev.g whole == whole) "Whole-container selection skipped its call"
+           producer = producerAt ev entry
+        check (producerAt ev whole == whole) "Whole-container selection skipped its call"
         case traceAt ev (Tr.ValueRef producer) of
            Just (Tr.ExprTrace (Tr.Binary E.Mul _ _)) -> pure unit
            _ -> failTrace ev "Entry selection did not reach the multiplication inside the call"
    , "trace/producer preserves conditional" × do
         ev <- evaluate "1 + 2 if True else 0\n" "3"
         let selected = ev.out × Nil
-        check (findProducer ev.g selected == selected) "Producer search skipped the conditional"
+        check (producerAt ev selected == selected) "Producer search skipped the conditional"
         case explainAt ev.g (explanationState ev.g Set.empty) selected of
            Rule _ (Tr.ExprTrace (Tr.CondTrue _ _ _)) -> pure unit
            _ -> failTrace ev "Expected conditional at explanation root"
+   , "trace/explanation root preserves selected lookup" × do
+        ev <- evaluate "xs: list[list[int]] = @doc(\"xs\") [[1, 4, 8], [3, 2, 17], [0, 14, 6]]\nys: Matrix[int] = [| xs[i][j] for (i, j) in (3, 3) |]\nys[2, 1]\n" "14"
+        let
+           selected = ev.out × Nil
+           state = explanationState ev.g (Map.keys ev.g.docs)
+           term = explainAt ev.g state selected
+        check (resolveReusesUntil ev.g (isExplanationRoot ev.g) selected == selected) "Explanation skipped the selected matrix lookup"
+        case traceAt ev (Tr.ValueRef (producerAt ev selected)) of
+           Just (Tr.ExprTrace (Tr.Literal (Int 14))) -> pure unit
+           _ -> failTrace ev "Explanation-root policy changed ultimate producer lookup"
+        case term of
+           Rule root (Tr.ExprTrace (Tr.Subscript _ _)) ->
+              check (root == Tr.ValueRef selected) "Explanation changed the selected lookup reference"
+           _ -> failTrace ev "Expected the matrix lookup at explanation root"
+   , "trace/explanation root preserves attribute access" × do
+        for_
+           [ "p.x\n" × Nil
+           , "value: int = p.x\nvalue\n" × Nil
+           , "values: list[int] = [p.x]\nvalues\n" × (Element 0 : Nil)
+           ] \(suffix × path) -> do
+              ev <- evaluate ("from dataclasses import dataclass\n@dataclass\nclass P:\n   x: int\n   y: int\np: P = @doc(\"p\") P(1, 2)\n" <> suffix)
+                 (if List.null path then "1" else "[1]")
+              let
+                 selected = ev.out × path
+                 state = explanationState ev.g (Map.keys ev.g.docs)
+              case explainAt ev.g state selected of
+                 Rule _ (Tr.ExprTrace (Tr.Attribute "x" (Hole ref))) ->
+                    check (documented ev ref) "Attribute explanation lost the visible receiver"
+                 _ -> failTrace ev "Expected attribute access at explanation root"
+              checkPretty "·.x" (renderCollapsed state (explainAt ev.g state selected))
+              case traceAt ev (Tr.ValueRef (producerAt ev selected)) of
+                 Just (Tr.ExprTrace (Tr.Literal (Int 1))) -> pure unit
+                 _ -> failTrace ev "Attribute explanation changed ultimate producer lookup"
+   , "trace/explanation root follows alias to lookup" × do
+        ev <- evaluate "xs: list[int] = @doc(\"xs\") [3, 7]\ny: int = xs[1]\ny\n" "7"
+        let state = explanationState ev.g (Map.keys ev.g.docs)
+        checkPretty "·[1]" (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
+   , "trace/explanation root follows nested storage to lookup" × do
+        ev <- evaluate "xs: list[int] = @doc(\"xs\") [3, 7]\na: list[int] = [xs[1]]\nb: list[list[int]] = [a]\nb\n" "[[7]]"
+        let
+           state = explanationState ev.g (Map.keys ev.g.docs)
+           selected = ev.out × (Element 0 : Element 0 : Nil)
+        checkPretty "·[1]" (renderCollapsed state (explainAt ev.g state selected))
+   , "trace/explanation root follows comprehension entry to lookup" × do
+        ev <- evaluate "xs: list[int] = @doc(\"xs\") [3, 7]\n[xs[i] for i in range(0, 2)]\n" "[3, 7]"
+        let
+           state = explanationState ev.g (Map.keys ev.g.docs)
+           selected = ev.out × (Element 1 : Nil)
+        checkPretty "·{[3, 7]}[i{1}] ⇓ 7"
+           (renderExplanation ev.g state selected (explainAt ev.g state selected))
    , "trace/automatic visible alias boundary" × do
         ev <- evaluate "x: int = @doc(\"x\") (3 + 4)\nx * 2\n" "14"
         let term = contractHidden ev.g (explanationState ev.g (Map.keys ev.g.docs)) (Hole (Tr.ValueRef (ev.out × Nil)))
@@ -293,9 +343,9 @@ traceTests =
         let
            selected = ev.out × Nil
            visible = Map.keys ev.g.docs
-           boundary = findProducerUntil ev.g (isVisibleRoot visible) selected
+           boundary = resolveReusesUntil ev.g (isVisibleRoot visible) selected
         check (documented ev (Tr.ValueRef boundary)) "Reuse traversal passed the requested boundary"
-        case traceAt ev (Tr.ValueRef (findProducer ev.g selected)) of
+        case traceAt ev (Tr.ValueRef (producerAt ev selected)) of
            Just (Tr.ExprTrace (Tr.Binary E.Add _ _)) -> pure unit
            _ -> failTrace ev "Root producer lookup did not pass the documentation wrapper"
    , "trace/transient matrix entry retains visibility boundaries" × do
@@ -304,7 +354,7 @@ traceTests =
         let
            visible = Map.keys ev.g.docs
            selected = ev.out × (MatrixElement 1 1 : Nil)
-           producer = findProducer ev.g selected
+           producer = producerAt ev selected
         case explainAt ev.g (explanationState ev.g visible) selected of
            Rule root (Tr.ExprTrace (Tr.Binary E.Add _ _)) ->
               check (root == Tr.ValueRef producer) "Matrix entry explanation chose the wrong root"
@@ -338,7 +388,7 @@ traceTests =
    , "trace/explanation state rebuilds for matrix entry visibility" × do
         ev <- evaluate "m: Matrix[int] = [| i * 3 + j for (i, j) in (3, 3) |]\nm[1, 1]\n" "4"
         let
-           entry@(producer × _) = findProducer ev.g (ev.out × Nil)
+           entry@(producer × _) = producerAt ev (ev.out × Nil)
            hidden = explanationState ev.g Set.empty
            revealed = explanationState ev.g (Set.insert producer hidden.visible)
            concealed = explanationState ev.g (Set.delete producer revealed.visible)
@@ -375,22 +425,65 @@ traceTests =
         let
            hidden = explanationState ev.g Set.empty
            selected = ev.out × Nil
-           producer × _ = findProducer ev.g (ev.out × (MatrixElement 1 1 : Nil))
+           producer × _ = producerAt ev (ev.out × (MatrixElement 1 1 : Nil))
            revealed = explanationState ev.g (Set.singleton producer)
         checkPretty "make () ▷" (renderCollapsed hidden (explainAt ev.g hidden selected))
         checkPretty "make () ▽ return [| ▷, ▷, ▷, ▷, ▽·, ▷, ▷, ▷, ▷ |]"
            (renderCollapsed revealed (explainAt ev.g revealed selected))
+   , "trace/collapsed list comprehension suppression and selection" × do
+        ev <- evaluate (square <> "[sq(x) for x in range(0, 3)]\n") "[0, 1, 4]"
+        let
+           hidden = explanationState ev.g Set.empty
+           selected = ev.out × (Element 2 : Nil)
+        checkPretty "[sq(x) for x in range(0, 3)] ▷"
+           (renderCollapsed hidden (explainAt ev.g hidden (ev.out × Nil)))
+        checkPretty "sq x{2} ▷ ⇓ 4"
+           (renderExplanation ev.g hidden selected (explainAt ev.g hidden selected))
+        check (Set.isEmpty hidden.visible) "Transient element selection changed visibility"
+   , "trace/collapsed list comprehension retains visible iteration" × do
+        ev <- evaluate "[x * x for x in range(0, 3)]\n" "[0, 1, 4]"
+        let
+           producer × _ = producerAt ev (ev.out × (Element 1 : Nil))
+           state = explanationState ev.g (Set.singleton producer)
+        checkPretty "[x * x for x in range(0, 3)] ▽ generator builtins.range(0, 3) [▷, ▽·, ▷]"
+           (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
+   , "trace/collapsed list comprehension retains documented yields" × do
+        ev <- evaluate "[@doc(\"square\") (x * x) for x in range(0, 3)]\n" "[0, 1, 4]"
+        let state = explanationState ev.g (Map.keys ev.g.docs)
+        checkPretty "[@doc(\"square\") x * x for x in range(0, 3)] ▽ generator builtins.range(0, 3) [▽·, ▽·, ▽·]"
+           (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
+   , "trace/collapsed nested comprehension retains filtered iteration" × do
+        ev <- evaluate "[x * 10 + y for x in range(0, 2) for y in range(0, 2) if y > 0]\n" "[1, 11]"
+        let
+           producer × _ = producerAt ev (ev.out × (Element 1 : Nil))
+           state = explanationState ev.g (Set.singleton producer)
+        checkPretty "[x * 10 + y for x in range(0, 2) for y in range(0, 2) if y > 0] ▽ generator builtins.range(0, 2) [▷, ▽generator builtins.range(0, 2) [▷, ▽guard y > 0; ·]]"
+           (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
+   , "trace/collapsed dictionary comprehension suppression and selection" × do
+        ev <- evaluate "{key: len(key) for key in [\"a\", \"bb\"]}\n" "{\"a\": 1, \"bb\": 2}"
+        let
+           hidden = explanationState ev.g Set.empty
+           selected = ev.out × (DictVal "bb" : Nil)
+           producer × _ = producerAt ev selected
+           revealed = explanationState ev.g (Set.singleton producer)
+        checkPretty "{key: len(key) for key in [\"a\", \"bb\"]} ▷"
+           (renderCollapsed hidden (explainAt ev.g hidden (ev.out × Nil)))
+        checkPretty "len key{\"bb\"} ⇓ 2"
+           (renderExplanation ev.g hidden selected (explainAt ev.g hidden selected))
+        checkPretty "{key: len(key) for key in [\"a\", \"bb\"]} ▽ generator [\"a\", \"bb\"] [▷, ▽key: ·]"
+           (renderCollapsed revealed (explainAt ev.g revealed (ev.out × Nil)))
    , "trace/collapsed convolution documented intermediate" × do
         ev <- evaluate (convolution true) "19"
+        selected <- convolutionCell ev
         let state = explanationState ev.g (Map.keys ev.g.docs)
         checkPretty "(matrix_sum · ▷) quot area"
-           (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
+           (renderCollapsed state (explainAt ev.g state selected))
         case Array.index (documentedAs ev.g "intermediate") 8 of
            Just intermediate -> do
               let
                  whole = intermediate × Nil
                  entry = intermediate × (MatrixElement 1 1 : Nil)
-                 producer × _ = findProducer ev.g entry
+                 producer × _ = producerAt ev entry
                  revealed = explanationState ev.g (Set.insert producer state.visible)
               checkPretty "interMatrix (m_, n_) ▷"
                  (renderCollapsed state (explainAt ev.g state whole))
@@ -403,9 +496,10 @@ traceTests =
            Nothing -> failTrace ev "Expected the documented intermediate for output cell (2, 2)"
    , "trace/collapsed convolution hidden intermediate" × do
         ev <- evaluate (convolution false) "19"
+        selected <- convolutionCell ev
         let state = explanationState ev.g Set.empty
         checkPretty "(matrix_sum (interMatrix (m_, n_) ▷) ▷) quot area"
-           (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
+           (renderCollapsed state (explainAt ev.g state selected))
    , "trace/inline bindings retain captured values" × do
         ev <- evaluate "from typing import Callable\ndef make(x: int) -> Callable[[int], int]:\n   return lambda y: x * y\nfirst: Callable[[int], int] = make(2)\nsecond: Callable[[int], int] = make(5)\nfirst(3)\n" "6"
         checkBodyBindings ev (Tr.ValueRef (ev.out × Nil)) "x{2} × y{3}"
@@ -464,6 +558,17 @@ traceTests =
    ]
    where
    square = "def sq(z: int) -> int:\n   return z * z\n"
+
+   -- Resolve without visibility to exercise the existing producer policy.
+   producerAt :: Eval -> Position -> Position
+   producerAt ev = resolveReusesUntil ev.g (isPremiseBoundary ev.g Set.empty)
+
+   -- Select the matrix entry itself, rather than the final subscript expression.
+   convolutionCell :: Eval -> m Position
+   convolutionCell ev = case traceAt ev (Tr.ValueRef (ev.out × Nil)) of
+      Just (Tr.ExprTrace (Tr.Subscript (Tr.ValueRef (a × path)) _)) ->
+         pure (a × (path <> (MatrixElement 2 2 : Nil)))
+      _ -> failTrace ev "Expected the convolution output lookup" $> (ev.out × Nil)
 
    checkBodyBindings :: Eval -> Tr.TraceRef -> String -> m Unit
    checkBodyBindings ev ref expected = case traceAt ev ref of

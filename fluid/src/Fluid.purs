@@ -70,7 +70,7 @@ type ExplainArgs =
    , at :: String
    }
 
-data Command = Parse_ FileArgs | Check FileArgs | Evaluate FileArgs | Trace FileArgs | Explain ExplainArgs | Build BuildArgs | Manifest (NonEmptyList String)
+data Command = Parse_ FileArgs | Check FileArgs | Evaluate FileArgs | Trace_ FileArgs | Explain ExplainArgs | Build BuildArgs | Manifest (NonEmptyList String)
 
 parseFileArgs :: Parser FileArgs
 parseFileArgs = ado
@@ -103,7 +103,7 @@ commandParser = subparser
    ( command "parse" (info (Parse_ <$> parseFileArgs) (progDesc "Parse a file and print it back"))
         <> command "check" (info (Check <$> parseFileArgs) (progDesc "Check a file statically, with the exit codes of a PurePy checker"))
         <> command "evaluate" (info (Evaluate <$> parseFileArgs) (progDesc "Check and evaluate a file, printing its value; exit 1 on failure"))
-        <> command "trace" (info ((Trace <$> parseFileArgs) <**> helper) (progDesc "Evaluate a program and print its recorded rule graph"))
+        <> command "trace" (info ((Trace_ <$> parseFileArgs) <**> helper) (progDesc "Evaluate a program and print its recorded rule graph"))
         <> command "explain" (info ((Explain <$> parseExplainArgs) <**> helper) (progDesc "Explain an output or documented value without changing visibility"))
         <> command "build" (info (Build <$> parseBuildArgs) (progDesc "Write the figure graph of each figure"))
         <> command "manifest" (info (Manifest <$> parseManifest) (progDesc "Write manifest.json into each directory with .fld files beneath it"))
@@ -119,7 +119,7 @@ dispatchCommand (Check args) = report args (stages args (const (pure Nothing)))
 dispatchCommand (Evaluate args) = report args $ stages args case _ of
    AsProgram { e, inputs, classes } -> evalProgram inputs classes e <#> \{ g, out } -> Just (prettyP (valAt g out))
    AsModule q { modules, classes } -> withClasses classes (loadTopLevel modules (S.Import q Nothing : Nil)) $> Nothing
-dispatchCommand (Trace args) = report args $ stages args case _ of
+dispatchCommand (Trace_ args) = report args $ stages args case _ of
    AsProgram { e, inputs, classes } -> Just <<< renderTrace <$> evalProgram inputs classes e
    AsModule _ _ -> throw "Tracing modules is not supported"
 
