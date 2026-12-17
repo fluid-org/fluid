@@ -58,6 +58,16 @@ renderUsing annotate state = render 0
         Tr.AppTrace application -> applicationText context application
         Tr.StmtTrace statement -> statementText statement
         Tr.QualifierTrace qualifier -> qualifierText qualifier
+        Tr.ImplicitValueTrace implicitValue -> case implicitValue of
+            Tr.DefinitionClosure name -> name
+            Tr.ClassValue name -> dottedName name
+            Tr.TypeAliasValue name -> name
+            Tr.PredefinedMember name member -> dottedName name <> "." <> member
+            Tr.ModuleValue name -> dottedName name
+            Tr.UnboundMember name member -> dottedName name <> "." <> member
+            Tr.MatrixIndex i _ -> show i
+            Tr.ExplodedSequence term -> "explode(" <> render 0 term <> ")"
+            Tr.ReturnAlias term -> render context term
 
     expressionText ref context = case _ of
         Tr.Variable name -> annotate ref name

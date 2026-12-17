@@ -25,6 +25,7 @@ data Trace v a
    | AppTrace (AppTrace a)
    | QualifierTrace (QualifierTrace v a)
    | StmtTrace (StmtTrace a)
+   | ImplicitValueTrace (ImplicitValueTrace a)
 
 data ExprTrace a
    = Variable Var
@@ -98,7 +99,19 @@ data ElseBranch a
    = ElseTaken a
    | ElseNotTaken Stmt
 
+data ImplicitValueTrace a
+   = DefinitionClosure Var
+   | ClassValue Name
+   | TypeAliasValue Var
+   | PredefinedMember Name Var
+   | ModuleValue Name
+   | UnboundMember Name Var
+   | MatrixIndex Int a
+   | ExplodedSequence a
+   | ReturnAlias a
+
 derive instance Functor IfBranch
+derive instance Functor ImplicitValueTrace
 derive instance Functor ElseBranch
 derive instance Functor ExprTrace
 derive instance Functor AppTrace
@@ -107,6 +120,7 @@ derive instance Functor StmtTrace
 derive instance Functor (Trace v)
 
 derive instance Foldable ExprTrace
+derive instance Foldable ImplicitValueTrace
 derive instance Foldable IfBranch
 derive instance Foldable ElseBranch
 derive instance Foldable AppTrace
@@ -116,6 +130,7 @@ derive instance Foldable StmtTrace
 derive instance Foldable (Trace v)
 
 derive instance Traversable ExprTrace
+derive instance Traversable ImplicitValueTrace
 derive instance Traversable IfBranch
 derive instance Traversable ElseBranch
 derive instance Traversable AppTrace

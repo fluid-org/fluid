@@ -109,6 +109,7 @@ traceChildren = case _ of
       Tr.ListYield { body } -> At "body " body : Nil
       Tr.DictYield { body: Pair k v } -> At "key " k : At "value " v : Nil
    Tr.StmtTrace trace -> stmtChildren trace
+   Tr.ImplicitValueTrace trace -> At "" <$> Tr.premises trace
    where
    candidate i branch = Branch ("candidate " <> show i <> maybe " (pattern did not match)" (const "") branch)
       (maybe Nil (\p -> At "" p : Nil) branch)
@@ -188,6 +189,16 @@ traceSummary = case _ of
       Tr.ListYield { bindings } -> "ListYield " <> displayBindings valueSummary bindings
       Tr.DictYield { bindings } -> "DictYield " <> displayBindings valueSummary bindings
    Tr.StmtTrace trace -> stmtSummary trace
+   Tr.ImplicitValueTrace trace -> case trace of
+      Tr.DefinitionClosure name -> "DefinitionClosure " <> name
+      Tr.ClassValue name -> "ClassValue " <> dottedName name
+      Tr.TypeAliasValue name -> "TypeAliasValue " <> name
+      Tr.PredefinedMember name member -> "PredefinedMember " <> dottedName name <> "." <> member
+      Tr.ModuleValue name -> "ModuleValue " <> dottedName name
+      Tr.UnboundMember name member -> "UnboundMember " <> dottedName name <> "." <> member
+      Tr.MatrixIndex i _ -> "MatrixIndex " <> show i
+      Tr.ExplodedSequence _ -> "ExplodedSequence"
+      Tr.ReturnAlias _ -> "ReturnAlias"
 
 stmtSummary :: forall a. Tr.StmtTrace a -> String
 stmtSummary = case _ of

@@ -38,7 +38,7 @@ import Trace as Tr
 import Types (Type(..)) as T
 import Types.Defs (cComplex)
 import Util (type (×), absurd, check, definitely', error, isEmpty, orElse, orThrow, quoted, singleton, throw, withMsg, (×))
-import Util.Map (get, keys, lookup, lookup', maplet, restrict, unionWith_never, (<+>), (\\))
+import Util.Map (get, keys, lookup, lookup', mapWithKey, maplet, restrict, unionWith_never, (<+>), (\\))
 import Util.Pair (Pair(..))
 import Util.Set (empty, (∪))
 import Val (BaseVal(..), Fun(..)) as V
@@ -118,11 +118,17 @@ closure ps ρ ds d = Val unit (V.Fun (V.Closure (Env (snd <$> ρ)) ds d)) ×
 -- Bind each definition in xs to its closure at new vertex; closure root depends on control positions ps
 closeDefs
    :: forall m s. MonadState (DepGraph Val s) m => Semiring s => Set Position -> EnvAt -> Dict Def -> Set Var -> m EnvAt
-closeDefs ps ρ ds xs = for (restrict xs ds) \d ->
-   let
-      ds' = ds `forDefs` d
-   in
-      newValue (closure ps (restrict (fv ds' ∪ fv d) ρ) ds' d)
+closeDefs ps ρ ds xs = traverse identity (mapWithKey close (restrict xs ds))
+   where
+   close x d =
+      let ds' = ds `forDefs` d
+      in record (closure ps (restrict (fv ds' ∪ fv d) ρ) ds' d × Tr.ImplicitValueTrace (Tr.DefinitionClosure x))
+
+record :: forall m s. MonadState (DepGraph Val s) m => GVal s × Tr.Trace (Raw Val) Tr.TraceRef -> m ValAt
+record (v × tr) = do
+   pv@((a × _) × _) <- newValue v
+   addTrace a tr
+   pure pv
 
 -- ======================
 -- Evaluation
@@ -202,8 +208,8 @@ eval = { stmt, program }
             check
                (i' >= 1 && j' >= 1)
                ("array must be at least (" <> show (1 × 1) <> "); got (" <> show (i' × j') <> ")")
-            is <- for (A.range 0 (i' - 1)) (newValue <<< index pv 0)
-            js <- for (A.range 0 (j' - 1)) (newValue <<< index pv 1)
+            is <- for (A.range 0 (i' - 1)) (index (fst (childAt (Element 0) pv)))
+            js <- for (A.range 0 (j' - 1)) (index (fst (childAt (Element 1) pv)))
             rss <- for is \pi -> for js \pj -> expr (ρ <+> (maplet x pi `unionWith_never` maplet y pj)) ps e
             pure $
                ( Val unit (V.Matrix (MatrixRep ((map snd <$> rss) × child (Element 0) v × child (Element 1) v))) ×
@@ -214,9 +220,11 @@ eval = { stmt, program }
                        )
                ) × Tr.Matrix (Tr.ValueRef (fst pv)) (map (map (Tr.ValueRef <<< fst)) rss)
             where
-            -- Index n along dimension k of the matrix with dimensions pv
-            index :: ValAt -> Int -> Int -> GVal s
-            index pv k n = Val unit (V.Lit (Int n)) × construct (controlDep (singleton (fst (childAt (Element k) pv)))) Map.empty
+            index :: Position -> Int -> m ValAt
+            index dim n = record
+               ( (Val unit (V.Lit (Int n)) × construct (controlDep (singleton dim)) Map.empty)
+                    × Tr.ImplicitValueTrace (Tr.MatrixIndex n (Tr.ValueRef dim))
+               )
          Lambda d -> pure (closure ps (restrict (fv d) ρ) empty d × Tr.Lambda d)
          Type τ -> pure ((Val unit (V.Fun (V.Type τ)) × construct (controlDep ps) Map.empty) × Tr.Type τ)
          Attribute e x -> do
@@ -288,12 +296,6 @@ eval = { stmt, program }
             pure (reuseAt pv × if holds then Tr.CondTrue (Tr.ValueRef p) (Tr.ValueRef (fst pv)) e2 else Tr.CondFalse (Tr.ValueRef p) e1 (Tr.ValueRef (fst pv)))
          DocExpr _ _ -> error absurd
 
-   record :: GVal s × Tr.Trace (Raw Val) Tr.TraceRef -> m ValAt
-   record (v × tr) = do
-      pv@((a × _) × _) <- newValue v
-      addTrace a tr
-      pure pv
-
    -- Positions of key e and value e'
    dictEntry :: EnvAt -> Set Position -> Expr -> Expr -> m (ValAt × ValAt)
    dictEntry ρ ps e e' = do
@@ -346,7 +348,7 @@ eval = { stmt, program }
          classes <- askClasses
          pvs <- case traverse (flip elementStep v) (L.take n (L.range 0 n)) of
             Just steps -> pure (flip childAt pv <$> steps)
-            Nothing -> elementsAt <$> newValue (explode pv)
+            Nothing -> elementsAt <$> record (explode pv × Tr.ImplicitValueTrace (Tr.ExplodedSequence (Tr.ValueRef (fst pv))))
          candidates <- for pvs \pv' ->
             case dispatch classes (singleton (p × unit)) pv' of
                Nothing × qs -> pure ((Nil × qs) × Nothing)
@@ -429,9 +431,11 @@ eval = { stmt, program }
             Just e' -> do
                _ × Val _ u <- expr ρ (singleton q) e'
                throw ("AssertionError: " <> either (\_ -> prettyP u) identity (string.unpack u))
-      Dataclass c -> newValue (Val unit (V.Fun (V.Type (T.ClassTy c Nil))) × constant) >>= \pv ->
+      Dataclass c -> do
+         pv <- record ((Val unit (V.Fun (V.Type (T.ClassTy c Nil))) × constant) × Tr.ImplicitValueTrace (Tr.ClassValue c))
          packAssigns (maplet (last c) pv) empty (Tr.Dataclass c)
-      TypeAlias x αs τ -> newValue (Val unit (V.TypeAlias αs τ) × constant) >>= \pv ->
+      TypeAlias x αs τ -> do
+         pv <- record ((Val unit (V.TypeAlias αs τ) × constant) × Tr.ImplicitValueTrace (Tr.TypeAliasValue x))
          packAssigns (maplet x pv) empty (Tr.TypeAlias x αs τ)
       s@(Seq _ _) -> do
          res × tr <- build empty empty s
@@ -458,8 +462,9 @@ eval = { stmt, program }
       constant = construct (controlDep ps) Map.empty
 
    --before, this was "returns" and attached trace to newly created vertex, but now this is deferred to stmt
+   --record return alias separately
    newReturn :: ValAt -> m Result
-   newReturn pv = Returns <$> newValue (reuseAt pv)
+   newReturn pv = Returns <$> record (reuseAt pv × Tr.ImplicitValueTrace (Tr.ReturnAlias (Tr.ValueRef (fst pv))))
 
    packAssigns :: EnvAt -> Set Position -> Tr.StmtTrace Tr.TraceRef -> m (Result × Tr.StmtTrace Tr.TraceRef)
    packAssigns ρ qs trace = pure (Assigns ρ qs × trace)
@@ -537,14 +542,16 @@ evalModule ρ q (Module ιs s) = do
    ρ' <- foldM (evalImport q) empty ιs
    { modules } <- moduleStore
    ρ'' × _ <- asAssigns <<< fst <$> eval.stmt (ρ <+> ρ') empty s
-   (_ <+> ρ'') <$> traverse newValue ((subMods modules <+> unbound) \\ ρ'')
+   (_ <+> ρ'') <$> traverse record ((subMods modules <+> unbound) \\ ρ'')
    where
    subMods modules = moduleVal <$> D.fromFoldable (submods (Map.keys modules) q)
-   unbound = D.fromFoldable (L.fromFoldable (assigns s) <#> (_ × (Val unit V.Unbound × construct mempty Map.empty)))
+   unbound = D.fromFoldable (L.fromFoldable (assigns s) <#> \x ->
+      x × ((Val unit V.Unbound × construct mempty Map.empty) × Tr.ImplicitValueTrace (Tr.UnboundMember q x)))
 
 -- Allocate input vertex for each member of predefined module
-predefinedModule :: forall m s. MonadState (DepGraph Val s) m => Semiring s => Raw Env -> m EnvAt
-predefinedModule (Env ρ) = traverse (\v -> newValue (v × construct mempty Map.empty)) ρ
+predefinedModule :: forall m s. MonadState (DepGraph Val s) m => Semiring s => ModuleName -> Raw Env -> m EnvAt
+predefinedModule q (Env ρ) = traverse record (mapWithKey member ρ)
+   where member x v = (v × construct mempty Map.empty) × Tr.ImplicitValueTrace (Tr.PredefinedMember q x)
 
 -- Bind imported members, and names of imported modules to module values.
 evalImport
@@ -558,7 +565,7 @@ evalImport enclosing ρ = case _ of
    Import q Nothing -> do
       _ <- load q
       loadAncestors Nothing q
-      newValue (moduleVal (pure (head q))) <#> \pv -> ρ <+> maplet (head q) pv
+      record (moduleVal (pure (head q))) <#> \pv -> ρ <+> maplet (head q) pv
    Import q (Just xs) -> do
       ρ_q <- load q
       loadAncestors (Just enclosing) q
@@ -577,8 +584,8 @@ evalImport enclosing ρ = case _ of
          when (Map.member (snoc q x) modules) (void (load (snoc q x)))
          pure (ρ' <+> maplet x (get x ρ_q))
 
-moduleVal :: forall s. Semiring s => ModuleName -> GVal s
-moduleVal q = Val unit (V.Module q) × construct mempty Map.empty
+moduleVal :: forall s. Semiring s => ModuleName -> GVal s × Tr.Trace (Raw Val) Tr.TraceRef
+moduleVal q = (Val unit (V.Module q) × construct mempty Map.empty) × Tr.ImplicitValueTrace (Tr.ModuleValue q)
 
 builtinsEnv :: forall m s. HasModuleStore s m => m EnvAt
 builtinsEnv = moduleStore <#> \{ modules } -> definitely' (loadedEnv (get builtins modules))

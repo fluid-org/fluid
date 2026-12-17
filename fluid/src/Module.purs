@@ -20,7 +20,7 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
-import Data.Traversable (for, traverse)
+import Data.Traversable (traverse)
 import Data.Tuple (fst)
 import Classes (ClassTable)
 import Effect.Exception (Error)
@@ -96,7 +96,7 @@ loadTopLevel
    -> m EnvAt
 loadTopLevel modules imports = do
    inputs × depGraph <- flip runStateT emptyGraph do
-      predefined' <- for predefined \(_ × ρ) -> Loaded <$> Dep.predefinedModule ρ
+      predefined' <- traverse identity (mapWithKey (\q (_ × ρ) -> Loaded <$> Dep.predefinedModule q ρ) predefined)
       modifyModuleStore (_ { modules = Map.union predefined' (Parsed <$> modules) })
       foldM (\ρ (S.Import q f) -> Dep.evalImport mainModule ρ (E.Import q f)) empty imports
    modifyModuleStore (_ { depGraph = depGraph })

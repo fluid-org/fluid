@@ -690,6 +690,8 @@ traceTests =
       check (Map.size ev.g.vals + statementCount ev.g.traces == ev.g.size)
          "Allocated vertices disagree with value and statement records"
       check (Map.size ev.g.edges == Map.size ev.g.vals) "Value vertices lost their dependencies"
+      for_ (Map.keys ev.g.vals) \a ->
+         check (Map.member a ev.g.traces) ("Missing trace for value vertex " <> show a)
       for_ (Map.toUnfoldable ev.g.traces :: List _) \(a × trace) -> do
          case trace of
             Tr.StmtTrace _ -> check (not (Map.member a ev.g.vals) && not (Map.member a ev.g.edges))
