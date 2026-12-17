@@ -29,7 +29,7 @@ import Eval (evalProgram)
 import File (File(..), Folder(..), emptyFileCxt, fileCxtIn, loadFile, loadManifest, modulePath, withClasses, withRoots)
 import Classes (ClassTable)
 import Data.Map (Map)
-import Module (Config, ParseFailure(..), loadTopLevel, prepConfig, prepModule)
+import Module (Config, ParseFailure(..), failureMessage, loadTopLevel, prepConfig, prepModule)
 import Module.Defs (ModuleName)
 import Module.Node (NodeT, runNodeT)
 import Node.Encoding (Encoding(..))
@@ -90,10 +90,12 @@ commandParser = subparser
 
 dispatchCommand ∷ Command → Aff Unit
 dispatchCommand (Parse_ args) = report args do
-   fluidSrc <- loadFile (srcPaths args.local args.fluidSrcPaths) (File args.fileName)
+   fluidSrc <- loadFile (srcPaths args.local args.fluidSrcPaths) file
    pure case (if args.asModule then prettyP <<< fst <$> parseModule fluidSrc else prettyP <<< fst <$> parseProgram fluidSrc) of
-      Left err -> exitCode.prohibited × Just err
+      Left err -> exitCode.prohibited × Just (failureMessage (Just file) (InProgram err))
       Right src -> exitCode.accepted × Just src
+   where
+   file = File args.fileName
 dispatchCommand (Check args) = report args (stages args (const (pure Nothing)))
 dispatchCommand (Evaluate args) = report args $ stages args case _ of
    AsProgram { e, inputs, classes } -> evalProgram inputs classes e <#> \{ g, out } -> Just (prettyP (valAt g out))
@@ -170,7 +172,7 @@ stages { local, fileName, fluidSrcPaths, asModule } run = do
    fluidSrc <- loadFile (srcPaths local fluidSrcPaths) (File fileName)
    try (runExceptT (prepare fluidSrc)) >>= case _ of
       Left err -> rejected exitCode.illFormed (message err)
-      Right (Left (ParseFailure msg)) -> rejected exitCode.prohibited msg
+      Right (Left failure) -> rejected exitCode.prohibited (failureMessage (Just (File fileName)) failure)
       Right (Right prepared) -> try (run prepared) >>= case _ of
          Left err -> rejected 1 (message err)
          Right msg -> pure (exitCode.accepted × msg)

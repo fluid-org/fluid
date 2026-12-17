@@ -45,11 +45,16 @@ type DependencyGraph = Map ModuleName (List ModuleName)
 
 type Config = { s :: S.Stmt, e :: Stmt, inputs :: EnvAt, classes :: ClassTable }
 
--- Message for source of program or module that fails to parse
-newtype ParseFailure = ParseFailure String
+data ParseFailure = InProgram String | InModule ModuleName String
+
+-- Message naming module, or file of program if given
+failureMessage :: Maybe File -> ParseFailure -> String
+failureMessage (Just (File file)) (InProgram msg) = "File " <> quoted file <> ": " <> msg
+failureMessage Nothing (InProgram msg) = msg
+failureMessage _ (InModule q msg) = "Module " <> quoted (dottedName q) <> ": " <> msg
 
 throwParseFailure :: forall m a. MonadError Error m => ExceptT ParseFailure m a -> m a
-throwParseFailure m = runExceptT m >>= either (\(ParseFailure msg) -> throw msg) pure
+throwParseFailure m = runExceptT m >>= either (throw <<< failureMessage Nothing) pure
 
 isModule :: forall m. MonadLoad m => ModuleName -> m Boolean
 isModule q = do
@@ -104,7 +109,7 @@ loadTopLevel modules imports = do
 
 prepConfig :: forall m. MonadProgram m => String -> ExceptT ParseFailure m Config
 prepConfig fluidSrc = do
-   s × imports <- except (lmap ParseFailure (parseProgram fluidSrc))
+   s × imports <- except (lmap InProgram (parseProgram fluidSrc))
    { result: e, modules: mods, classes } <- prepModules imports (checkProgram imports (named mainModule s))
    lift $ withClasses classes do
       inputs <- loadTopLevel mods imports
@@ -182,7 +187,7 @@ parseModules imports = do
       FileCxt { fluidSrcPaths } <- ask
       lift (loadModuleSource fluidSrcPaths (pathName path)) >>= case _ of
          Just src -> do
-            mod × _ <- except (lmap (\msg -> ParseFailure (msg <> "\nLoading module " <> quoted (dottedName path))) (parseModule src))
+            mod × _ <- except (lmap (InModule path) (parseModule src))
             deps <- lift case mod of S.Module ιs _ -> traverse (importDeps path) ιs
             pure (mod × (deps >>= _.edges) × (deps >>= _.load))
          Nothing -> lift (hasDirectory fluidSrcPaths (File (pathName path))) >>= case _ of
