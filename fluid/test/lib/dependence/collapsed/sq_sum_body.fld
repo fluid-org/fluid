@@ -1,0 +1,6 @@
+def sq(z: int) -> int:
+  return @doc("square") (z * z)
+
+a: int = @doc("a") 1
+b: int = @doc("b") 2
+sq(a + b)

@@ -5,6 +5,9 @@ import Test.Util.Suite (TestSpec)
 misc_cases :: Array TestSpec
 misc_cases =
    [ { file: "arithmetic.fld", fwd_expect: "42" }
+   , { file: "dependence/collapsed/sq_sum.fld", fwd_expect: "9" }
+   , { file: "dependence/collapsed/sq_sum_argument.fld", fwd_expect: "9" }
+   , { file: "dependence/collapsed/sq_sum_body.fld", fwd_expect: "9" }
    , { file: "dependence/collapsed/relu.fld", fwd_expect: "0" }
    , { file: "dependence/collapsed/relu_nonnegative.fld", fwd_expect: "(1, 0)" }
    , { file: "dependence/collapsed/relu_condition.fld", fwd_expect: "0" }

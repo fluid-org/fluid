@@ -24,6 +24,23 @@ dep_cases =
           , Collapsed (Input "product") Nil "z × z"
           ]
      }
+   , { file: "dependence/collapsed/sq_sum.fld"
+     , queries:
+          [ Collapsed Output Nil "sq (· + ·) ▷"
+          ]
+     }
+   , { file: "dependence/collapsed/sq_sum_argument.fld"
+     , queries:
+          [ Collapsed Output Nil "sq · ▷"
+          , Collapsed (Input "sum") Nil "· + ·"
+          ]
+     }
+   , { file: "dependence/collapsed/sq_sum_body.fld"
+     , queries:
+          [ Collapsed Output Nil "sq (· + ·) ▽ return ·"
+          , Collapsed (Input "square") Nil "z × z"
+          ]
+     }
    , { file: "dependence/collapsed/relu.fld"
      , queries:
           [ Collapsed Output Nil "relu (· - ·) ▷"
