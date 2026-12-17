@@ -21,7 +21,7 @@ import Effect.Class (liftEffect)
 import Effect.Now (now)
 import Dict (fromFoldable) as D
 import Eval (evalProgram, visibleGraph)
-import File (Folder(..))
+import File (File, Folder(..))
 import Foreign.Object (Object)
 import Foreign.Object as Object
 import Literal (Literal(..))
@@ -53,13 +53,13 @@ optionsFromJson spec@{ ignoreInputs, linking, rowFilter } =
 type Timing = { evaluate :: Number, materialise :: Number, vertices :: Int }
 
 figGraph :: forall m. MonadProgram m => Options -> String -> m FigGraph
-figGraph options fluidSrc = fst <$> figGraphTimed options fluidSrc
+figGraph options fluidSrc = fst <$> figGraphTimed Nothing options fluidSrc
 
 -- Take documented leaves of visible graph (other than output) as inputs of figure
-figGraphTimed :: forall m. MonadProgram m => Options -> String -> m (FigGraph × Timing)
-figGraphTimed { linking, ignoreInputs, rowFilter } fluidSrc = do
+figGraphTimed :: forall m. MonadProgram m => Maybe File -> Options -> String -> m (FigGraph × Timing)
+figGraphTimed file { linking, ignoreInputs, rowFilter } fluidSrc = do
    started <- clock
-   config <- throwParseFailure (prepConfig fluidSrc)
+   config <- throwParseFailure (prepConfig file fluidSrc)
    eval@{ g, out } <- evalProgram config.inputs config.classes config.e
    evaluated <- clock
    let graph = visibleGraph eval

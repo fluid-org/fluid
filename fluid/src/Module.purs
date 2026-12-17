@@ -45,16 +45,15 @@ type DependencyGraph = Map ModuleName (List ModuleName)
 
 type Config = { s :: S.Stmt, e :: Stmt, inputs :: EnvAt, classes :: ClassTable }
 
-data ParseFailure = InProgram String | InModule ModuleName String
+data ParseFailure = InProgram (Maybe File) String | InModule ModuleName String
 
--- Message naming module, or file of program if given
-failureMessage :: Maybe File -> ParseFailure -> String
-failureMessage (Just (File file)) (InProgram msg) = "File " <> quoted file <> ": " <> msg
-failureMessage Nothing (InProgram msg) = msg
-failureMessage _ (InModule q msg) = "Module " <> quoted (dottedName q) <> ": " <> msg
+failureMessage :: ParseFailure -> String
+failureMessage (InProgram (Just (File file)) msg) = "File " <> quoted file <> ": " <> msg
+failureMessage (InProgram Nothing msg) = msg
+failureMessage (InModule q msg) = "Module " <> quoted (dottedName q) <> ": " <> msg
 
 throwParseFailure :: forall m a. MonadError Error m => ExceptT ParseFailure m a -> m a
-throwParseFailure m = runExceptT m >>= either (throw <<< failureMessage Nothing) pure
+throwParseFailure m = runExceptT m >>= either (throw <<< failureMessage) pure
 
 isModule :: forall m. MonadLoad m => ModuleName -> m Boolean
 isModule q = do
@@ -107,9 +106,10 @@ loadTopLevel modules imports = do
    modifyModuleStore (_ { depGraph = depGraph })
    pure inputs
 
-prepConfig :: forall m. MonadProgram m => String -> ExceptT ParseFailure m Config
-prepConfig fluidSrc = do
-   s × imports <- except (lmap InProgram (parseProgram fluidSrc))
+-- Program with given source, from file if any
+prepConfig :: forall m. MonadProgram m => Maybe File -> String -> ExceptT ParseFailure m Config
+prepConfig file fluidSrc = do
+   s × imports <- except (lmap (InProgram file) (parseProgram fluidSrc))
    { result: e, modules: mods, classes } <- prepModules imports (checkProgram imports (named mainModule s))
    lift $ withClasses classes do
       inputs <- loadTopLevel mods imports

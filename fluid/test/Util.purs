@@ -42,7 +42,7 @@ test ∷ forall m. MonadProgram m => File -> String -> Int × Boolean -> m Bench
 test file expect (n × _) = do
    fluidSrc <- loadFile fluidSrcPaths file
    log' ("**** prepConfig")
-   config <- throwParseFailure (prepConfig fluidSrc)
+   config <- throwParseFailure (prepConfig (Just file) fluidSrc)
    testPretty config.s
    when timing.benchmark (void (runWriterT (testProperties config expect))) -- load modules before measuring
    _ × res <- runWriterT (replicateM n (testProperties config expect))
@@ -118,7 +118,7 @@ selection depGraph eval vertex δv =
 testDep :: forall m. MonadProgram m => File -> Query -> m BenchRow
 testDep file query = do
    fluidSrc <- loadFile fluidSrcPaths file
-   config <- throwParseFailure (prepConfig fluidSrc)
+   config <- throwParseFailure (prepConfig (Just file) fluidSrc)
    when timing.benchmark (void (runWriterT (run config))) -- load modules before measuring
    _ × row <- runWriterT (replicateM n (run config))
    pure (row `divRow` n)

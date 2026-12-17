@@ -16,7 +16,7 @@ import Data.Array as A
 import Data.Either (Either(..))
 import Data.Foldable (for_)
 import Data.Map as Map
-import Data.Maybe (Maybe)
+import Data.Maybe (Maybe(..))
 import Data.Profunctor.Strong ((&&&))
 import Data.Tuple (uncurry)
 import Effect.Aff (message)
@@ -148,16 +148,18 @@ illFormedSuite specs = specs <#> (_.file &&& asTest)
 
    asTest :: IllFormedSpec -> m Unit
    asTest { file, expected_error } = do
-      fluidSrc <- loadFile fluidSrcPaths (folder </> File file)
-      result <- catchError (run fluidSrc *> pure (Left unit)) (pure <<< Right)
+      fluidSrc <- loadFile fluidSrcPaths file'
+      result <- catchError (run file' fluidSrc *> pure (Left unit)) (pure <<< Right)
       case result of
          Right err ->
             when (message err /= expected_error)
                $ throw
                $ "Expected error: " <> expected_error <> "; got: " <> message err
          Left _ -> throw $ "Expected ill-formed: " <> file
+      where
+      file' = folder </> File file
 
-   run :: String -> m Unit
-   run fluidSrc = do
-      { e, inputs, classes } <- throwParseFailure (prepConfig fluidSrc)
+   run :: File -> String -> m Unit
+   run file fluidSrc = do
+      { e, inputs, classes } <- throwParseFailure (prepConfig (Just file) fluidSrc)
       void $ evalProgram inputs classes e
