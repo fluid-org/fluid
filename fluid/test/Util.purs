@@ -14,6 +14,7 @@ import Control.Monad.Writer.Class (class MonadWriter)
 import Control.Monad.Writer.Trans (runWriterT)
 import Data.List.Lazy (replicateM)
 import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Newtype (unwrap)
 import Data.String (joinWith, trim)
 import Data.String (Pattern(..), codePointFromChar, drop, length, null, split) as S
 import Data.String.CodePoints (takeWhile) as S
@@ -23,7 +24,7 @@ import Eval (Eval, documentedAs, evalProgram, visibleGraph)
 import DepGraph (DepGraph, Labelling, bwd, fwd, selected)
 import File (File, Folder(..), loadFile)
 import Lattice (class BotOf, class MeetSemilattice, class Neg, DepKind(..), botOf, 𝔹)
-import Module (Config, ParseFailure(..), failureMessage, prepConfig, throwParseFailure)
+import Module (Config, parseFailure, prepConfig, throwParseFailure)
 import Parse (parseProgram)
 import Path (Path, Vertex)
 import Pretty (class Pretty, compare, prettyP)
@@ -188,7 +189,7 @@ testPretty s = do
    log' ("**** prettyP")
    log' (prettyP s)
    s' × _ <- withMsg "testPretty" $ orThrow $
-      lmap (failureMessage <<< ParseFailure Nothing) (parseProgram (prettyP s))
+      lmap (unwrap <<< parseFailure Nothing) (parseProgram (prettyP s))
    unless (s == s') $
       throw ("parse/prettyP round trip:\nOriginal\n" <> prettyP s <> "\nNew\n" <> prettyP s')
 

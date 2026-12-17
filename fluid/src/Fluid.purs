@@ -19,6 +19,7 @@ import Data.Either (Either(..))
 import Data.List (List(..), (:))
 import Data.List.NonEmpty as NEL
 import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.Newtype (unwrap)
 import Data.String (Pattern(..), joinWith, split, stripPrefix)
 import Data.Tuple (fst)
 import Effect (Effect)
@@ -29,7 +30,7 @@ import Eval (evalProgram)
 import File (File(..), Folder(..), emptyFileCxt, fileCxtIn, loadFile, loadManifest, modulePath, withClasses, withRoots)
 import Classes (ClassTable)
 import Data.Map (Map)
-import Module (Config, ParseFailure(..), failureMessage, loadTopLevel, prepConfig, prepModule)
+import Module (Config, ParseFailure(..), loadTopLevel, parseFailure, prepConfig, prepModule)
 import Module.Defs (ModuleName)
 import Module.Node (NodeT, runNodeT)
 import Node.Encoding (Encoding(..))
@@ -92,7 +93,7 @@ dispatchCommand ∷ Command → Aff Unit
 dispatchCommand (Parse_ args) = report args do
    file × fluidSrc <- loadFile (srcPaths args.local args.fluidSrcPaths) (File args.fileName)
    pure case (if args.asModule then prettyP <<< fst <$> parseModule fluidSrc else prettyP <<< fst <$> parseProgram fluidSrc) of
-      Left err -> exitCode.prohibited × Just (failureMessage (ParseFailure (Just file) err))
+      Left err -> exitCode.prohibited × Just (unwrap (parseFailure (Just file) err))
       Right src -> exitCode.accepted × Just src
 dispatchCommand (Check args) = report args (stages args (const (pure Nothing)))
 dispatchCommand (Evaluate args) = report args $ stages args case _ of
@@ -170,7 +171,7 @@ stages { local, fileName, fluidSrcPaths, asModule } run = do
    file × fluidSrc <- loadFile (srcPaths local fluidSrcPaths) (File fileName)
    try (runExceptT (prepare file fluidSrc)) >>= case _ of
       Left err -> rejected exitCode.illFormed (message err)
-      Right (Left failure) -> rejected exitCode.prohibited (failureMessage failure)
+      Right (Left (ParseFailure msg)) -> rejected exitCode.prohibited msg
       Right (Right prepared) -> try (run prepared) >>= case _ of
          Left err -> rejected 1 (message err)
          Right msg -> pure (exitCode.accepted × msg)
