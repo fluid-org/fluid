@@ -24,6 +24,39 @@ dep_cases =
           , Collapsed (Input "product") Nil "z × z"
           ]
      }
+   , { file: "dependence/collapsed/relu.fld"
+     , queries:
+          [ Collapsed Output Nil "relu (· - ·) ▷"
+          ]
+     }
+   , { file: "dependence/collapsed/relu_nonnegative.fld"
+     , queries:
+          [ Collapsed Output (Element 0 : Nil) "relu (· - ·) ▷"
+          , Collapsed Output (Element 1 : Nil) "relu (· - ·) ▷"
+          ]
+     }
+   , { file: "dependence/collapsed/relu_condition.fld"
+     , queries:
+          [ Collapsed (Input "negative") Nil "x < 0"
+          , Collapsed Output Nil "relu (· - ·) ▽ if ·: return 0; else: … [not taken]"
+          ]
+     }
+   , { file: "dependence/collapsed/relu_condition_nonnegative.fld"
+     , queries:
+          [ Collapsed Output Nil "relu (· - ·) ▽ if ·: … [not taken]; else: return x"
+          ]
+     }
+   , { file: "dependence/collapsed/conditional_chain.fld"
+     , queries:
+          [ Collapsed Output Nil
+               "classify 5 ▽ if ·: … [not taken]; elif ·: return 1; elif @doc(\"unreached\") x < 20 [not evaluated]: … [not taken]; else: … [not taken]"
+          ]
+     }
+   , { file: "dependence/collapsed/conditional_no_else.fld"
+     , queries:
+          [ Collapsed Output Nil "choose 1 ▽ if ·: … [not taken]; return x"
+          ]
+     }
    , { file: "dependence/collapsed/lookup_alias.fld"
      , queries:
           [ Collapsed Output Nil "·[1]"

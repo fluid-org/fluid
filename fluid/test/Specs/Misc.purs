@@ -5,6 +5,12 @@ import Test.Util.Suite (TestSpec)
 misc_cases :: Array TestSpec
 misc_cases =
    [ { file: "arithmetic.fld", fwd_expect: "42" }
+   , { file: "dependence/collapsed/relu.fld", fwd_expect: "0" }
+   , { file: "dependence/collapsed/relu_nonnegative.fld", fwd_expect: "(1, 0)" }
+   , { file: "dependence/collapsed/relu_condition.fld", fwd_expect: "0" }
+   , { file: "dependence/collapsed/relu_condition_nonnegative.fld", fwd_expect: "1" }
+   , { file: "dependence/collapsed/conditional_chain.fld", fwd_expect: "1" }
+   , { file: "dependence/collapsed/conditional_no_else.fld", fwd_expect: "1" }
    , { file: "array.fld", fwd_expect: "(0, (3, 3))" }
    , { file: "assert_implicit.fld", fwd_expect: "10" }
    , { file: "bare_return.fld", fwd_expect: "None" }

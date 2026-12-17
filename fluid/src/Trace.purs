@@ -73,8 +73,7 @@ type CompYield v b = { bindings :: Dict v, body :: b }
 
 data StmtTrace a
    = Return a
-   | IfTaken (List a) a
-   | IfSkipped (List a)
+   | Conditional (List (IfBranch a)) (Maybe (ElseBranch a))
    | MatchTaken a Pattern a
    | MatchFailed a
    | Declare Var
@@ -88,6 +87,19 @@ data StmtTrace a
    | SeqFull a a
    | SeqReturned a Stmt
 
+--only evaluated conds and executed bodies are premises
+--untaken source is retained
+data IfBranch a
+   = Taken a a
+   | NotTaken a Stmt
+   | NotReached Expr Stmt
+
+data ElseBranch a
+   = ElseTaken a
+   | ElseNotTaken Stmt
+
+derive instance Functor IfBranch
+derive instance Functor ElseBranch
 derive instance Functor ExprTrace
 derive instance Functor AppTrace
 derive instance Functor (QualifierTrace v)
@@ -95,6 +107,8 @@ derive instance Functor StmtTrace
 derive instance Functor (Trace v)
 
 derive instance Foldable ExprTrace
+derive instance Foldable IfBranch
+derive instance Foldable ElseBranch
 derive instance Foldable AppTrace
 derive instance Foldable (QualifierTrace v)
 derive instance Foldable StmtTrace
@@ -102,6 +116,8 @@ derive instance Foldable StmtTrace
 derive instance Foldable (Trace v)
 
 derive instance Traversable ExprTrace
+derive instance Traversable IfBranch
+derive instance Traversable ElseBranch
 derive instance Traversable AppTrace
 derive instance Traversable (QualifierTrace v)
 derive instance Traversable StmtTrace

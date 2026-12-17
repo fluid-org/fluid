@@ -12,17 +12,17 @@ import Data.Maybe (Maybe(..))
 import Data.String (joinWith)
 import Data.Set as Set
 import Dict as Dict
-import Eval (Eval, documentedAs, eval, evalProgram)
+import Eval (Eval, documentedAs, eval, evalProgram, visible)
 import DepGraph as G
 import Expr as E
-import File (withClasses)
+import File (File(..), loadFile, withClasses)
 import Literal (Literal(..))
 import Module (prepConfig, throwParseFailure)
 import Path (Position, Step(..), Vertex(..))
 import Pretty (prettyP)
 import Pretty.Trace.Tree (renderTrace)
 import Pretty.Trace.Collapsed (renderCollapsed, renderCollapsedWithBindings, renderExplanation)
-import Test.Util (TestSuite, checkPretty)
+import Test.Util (TestSuite, checkPretty, fluidSrcPaths)
 import Trace as Tr
 import Trace.Term (TraceTerm(..), holes, traceToTerm)
 import Trace.Explain (calleeContainsVisible, containsVisible, contractHidden, explainAt, explanationState, isExplanationRoot, isPremiseBoundary, isVisibleRoot, resolveReusesUntil)
@@ -152,7 +152,9 @@ traceTests =
            "Final expression statement missing from the program trace"
    , "trace/premise order" × do
         let
-           trace = Tr.IfTaken (List.fromFoldable [ 1, 1 ]) 2
+           trace = Tr.Conditional
+              (Tr.NotTaken 1 E.Pass : Tr.Taken 1 2 : Tr.NotReached (E.Lit (Bool true)) E.Pass : Nil)
+              (Just (Tr.ElseNotTaken E.Pass))
            stopped = Tr.SeqReturned 1 (E.Return (E.Lit (Int 9)))
         check (Tr.premises trace == List.fromFoldable [ 1, 1, 2 ])
            "Statement folding changed premise order or removed repeated references"
@@ -375,6 +377,60 @@ traceTests =
            _ -> failTrace ev "Expected closure application"
         check (Map.size state.containsVisible == ev.g.size)
            "A visible ancestor prevented descendants from receiving cache entries"
+   , "trace/visible relu condition retains callee" × do
+        source <- loadFile fluidSrcPaths (File "dependence/collapsed/relu_condition.fld")
+        ev <- evaluate source "0"
+        let state = explanationState ev.g (visible ev)
+        case traceAt ev (Tr.ValueRef (ev.out × Nil)) of
+           Just (Tr.ExprTrace (Tr.App app@(Tr.Closure _ _ _))) ->
+              check (calleeContainsVisible state app) "Visible condition did not retain the relu body"
+           _ -> failTrace ev "Expected relu closure application"
+        case explainAt ev.g state (ev.out × Nil) of
+           Rule _ (Tr.ExprTrace (Tr.App (Tr.Closure _ _ body))) -> case body of
+              Rule _ (Tr.StmtTrace (Tr.Conditional (Tr.Taken (Hole condition) _ : Nil)
+                 (Just (Tr.ElseNotTaken (E.Return (E.Var "x")))))) ->
+                 check (documented ev condition) "The relu condition did not become a visible hole"
+              _ -> failTrace ev "Expected retained conditional with a hole for its visible condition"
+           _ -> failTrace ev "Expected relu application at explanation root"
+   , "trace/untaken multiline source stays compressed" × do
+        ev <- evaluate "def example(x: int) -> int:\n   if @doc(\"negative\") (x < 0):\n      return 0\n   else:\n      a: int = x + 1\n      b: int = a * 2\n      if b > 10:\n         return b\n      else:\n         return b + 1\nexample(-1)\n" "0"
+        let state = explanationState ev.g (visible ev)
+        case traceAt ev (Tr.ValueRef (ev.out × Nil)) of
+           Just (Tr.ExprTrace (Tr.App (Tr.Closure _ _ body))) -> case traceAt ev body of
+              Just (Tr.StmtTrace (Tr.Conditional _ (Just (Tr.ElseNotTaken (E.Seq _ _))))) -> pure unit
+              _ -> failTrace ev "Untaken multiline source was not retained"
+           _ -> failTrace ev "Expected example application"
+        checkPretty "example (-1) ▽ if ·: return 0; else: … [not taken]"
+           (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
+   , "trace/conditional retains untaken and unreached source" × do
+        source <- loadFile fluidSrcPaths (File "dependence/collapsed/conditional_chain.fld")
+        ev <- evaluate source "1"
+        case traceAt ev (Tr.ValueRef (ev.out × Nil)) of
+           Just (Tr.ExprTrace (Tr.App (Tr.Closure _ _ body))) -> case traceAt ev body of
+              Just trace@(Tr.StmtTrace (Tr.Conditional
+                 (Tr.NotTaken first firstSource : Tr.Taken second executed : Tr.NotReached _ laterSource : Nil)
+                 (Just (Tr.ElseNotTaken elseSource)))) -> do
+                 checkAt ev first "False"
+                 checkAt ev second "True"
+                 check (Tr.premises trace == (first : second : executed : Nil))
+                    "Unevaluated source contributed execution premises"
+                 for_ [ firstSource, laterSource, elseSource ] \bodySource ->
+                    case bodySource of
+                       E.Return (E.DocExpr _ _) -> pure unit
+                       _ -> failTrace ev "Untaken branch lost its documented source"
+              _ -> failTrace ev "Expected rejected, taken and unreached branches in source order"
+           _ -> failTrace ev "Expected classify application"
+        for_ [ "false-body", "unreached", "later-body", "else-body" ] \label ->
+           check (Array.null (documentedAs ev.g label)) "Documentation in unevaluated source was executed"
+   , "trace/untaken documentation does not retain callee" × do
+        ev <- evaluate "def hidden(x: int) -> int:\n   if x < 0:\n      return @doc(\"untaken\") 0\n   else:\n      return x\nhidden(1)\n" "1"
+        let state = explanationState ev.g (visible ev)
+        check (Array.null (documentedAs ev.g "untaken")) "Untaken documentation created a visible vertex"
+        case traceAt ev (Tr.ValueRef (ev.out × Nil)) of
+           Just (Tr.ExprTrace (Tr.App app)) ->
+              check (not (calleeContainsVisible state app)) "Retained source incorrectly retained the callee"
+           _ -> failTrace ev "Expected hidden application"
+        checkPretty "hidden 1 ▷" (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
    , "trace/explanation state rebuilds for matrix entry visibility" × do
         ev <- evaluate "m: Matrix[int] = [| i * 3 + j for (i, j) in (3, 3) |]\nm[1, 1]\n" "4"
         let
@@ -684,12 +740,12 @@ traceTests =
                case
                   List.find
                      ( case _ of
-                          Tr.IfTaken _ _ -> true
+                          Tr.Conditional (Tr.Taken _ _ : Nil) _ -> true
                           _ -> false
                      )
                      nodes
                   of
-                  Just (Tr.IfTaken (condition : Nil) branch) -> do
+                  Just (Tr.Conditional (Tr.Taken condition branch : Nil) _) -> do
                      checkAt ev condition "True"
                      value <- returnBody ev branch
                      checkAt ev value expected
@@ -707,12 +763,12 @@ traceTests =
                case
                   List.find
                      ( case _ of
-                          Tr.IfSkipped _ -> true
+                          Tr.Conditional (Tr.NotTaken _ _ : Nil) Nothing -> true
                           _ -> false
                      )
                      nodes
                   of
-                  Just (Tr.IfSkipped (condition : Nil)) -> checkAt ev condition "False"
+                  Just (Tr.Conditional (Tr.NotTaken condition _ : Nil) Nothing) -> checkAt ev condition "False"
                   _ -> failTrace ev "Expected failed condition in the skipped-branch trace"
                check
                   ( not

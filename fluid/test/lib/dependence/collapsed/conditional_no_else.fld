@@ -1,0 +1,6 @@
+def choose(x: int) -> int:
+   if @doc("negative") (x < 0):
+      return 0
+   return x
+
+choose(1)

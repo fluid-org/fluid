@@ -1,0 +1,9 @@
+def relu(x: int) -> int:
+   if x < 0:
+      return 0
+   else:
+      return x
+
+a: int = @doc("a") 1
+b: int = @doc("b") 2
+relu(a - b)

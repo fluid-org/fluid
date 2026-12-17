@@ -4,6 +4,7 @@ import Prelude
 import Bind (dottedName)
 import Data.Array as Array
 import Data.Foldable (class Foldable, intercalate)
+import Data.FunctorWithIndex (mapWithIndex)
 import Data.List (List(..), (:))
 import Data.List as List
 import Data.Map as Map
@@ -152,8 +153,8 @@ renderUsing annotate state = render 0
 
     statementText = case _ of
         Tr.Return value -> "return " <> render 0 value
-        Tr.IfTaken conditions branch -> "if " <> comma (render 0 <$> conditions) <> ": " <> render 0 branch
-        Tr.IfSkipped conditions -> "if " <> comma (render 0 <$> conditions) <> ": <not taken>"
+        Tr.Conditional branches otherwise -> intercalate "; "
+            (mapWithIndex conditionalBranch branches <> maybe Nil (pure <<< elseBranch) otherwise)
         Tr.MatchTaken value pattern branch ->
             "match " <> render 0 value <> " as " <> prettyP pattern <> ": " <> render 0 branch
         Tr.MatchFailed value -> "match " <> render 0 value <> ": <no match>"
@@ -167,6 +168,18 @@ renderUsing annotate state = render 0
         Tr.TypeAlias name _ ty -> "type " <> name <> " = " <> prettyP ty
         Tr.SeqFull first second -> render 0 first <> "; " <> render 0 second
         Tr.SeqReturned first _ -> render 0 first
+
+    conditionalBranch i branch = (if i == 0 then "if " else "elif ") <> case branch of
+        Tr.Taken condition body -> render 0 condition <> ": " <> render 0 body
+        Tr.NotTaken condition _ -> render 0 condition <> ": " <> untaken
+        Tr.NotReached condition _ -> prettyP condition <> " [not evaluated]: " <> untaken
+
+    elseBranch = case _ of
+        Tr.ElseTaken body -> "else: " <> render 0 body
+        Tr.ElseNotTaken _ -> "else: " <> untaken
+
+    -- Untaken body source remains in the trace for future manual inspection.
+    untaken = "… [not taken]"
 
     qualifierText = case _ of
         Tr.GeneratorTrace value branches ->

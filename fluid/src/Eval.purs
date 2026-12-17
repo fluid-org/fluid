@@ -377,25 +377,30 @@ eval = { stmt, program }
          pv <- expr ρ ps e
          res <- newReturn pv
          pure (res × Tr.Return (Tr.ValueRef (fst pv)))
-      --bs is NEList branches, s_opt is Maybe else branch
-      --helper function accumulates passed cond derivs
+      --keep source for branches not executed; only executed refs are premises
       If bs s_opt -> go Nil (NEL.toList bs) ps
          where
-         go conds Nil ps' = maybe
-            (packAssigns empty ps' (Tr.IfSkipped (Tr.ValueRef <$> conds)))
-            (branch conds ps')
-            s_opt
-         go conds (Branch e s' : bs') ps' = do
+         go branches Nil ps' = case s_opt of
+            Nothing -> packAssigns empty ps' (Tr.Conditional branches Nothing)
+            Just s' -> do
+               res × tr <- stmt ρ ps' s'
+               let tr' = Tr.Conditional branches (Just (Tr.ElseTaken (Tr.StmtRef tr)))
+               case res of
+                  Returns pv -> (_ × tr') <$> newReturn pv
+                  Assigns ρ' qs -> packAssigns ρ' (controlledBy qs ps') tr'
+         go branches (Branch e s' : bs') ps' = do
             { holds, pv: q × _ } <- condition ρ ps' e
-            if holds then branch (conds <> singleton q) (singleton q) s'
-            else go (conds <> singleton q) bs' (singleton q)
-
-         branch conds ps' s' = do
-            res × tr <- stmt ρ ps' s'
-            let tr' = Tr.IfTaken (Tr.ValueRef <$> conds) (Tr.StmtRef tr)
-            case res of
-               Returns pv -> (_ × tr') <$> newReturn pv
-               Assigns ρ' qs -> packAssigns ρ' (controlledBy qs ps') tr'
+            if holds then do
+               res × tr <- stmt ρ (singleton q) s'
+               let
+                  remaining = bs' <#> \(Branch conditionSource bodySource) -> Tr.NotReached conditionSource bodySource
+                  tr' = Tr.Conditional
+                     (branches <> (Tr.Taken (Tr.ValueRef q) (Tr.StmtRef tr) : remaining))
+                     (Tr.ElseNotTaken <$> s_opt)
+               case res of
+                  Returns pv -> (_ × tr') <$> newReturn pv
+                  Assigns ρ' qs -> packAssigns ρ' (controlledBy qs (singleton q)) tr'
+            else go (branches <> singleton (Tr.NotTaken (Tr.ValueRef q) s')) bs' (singleton q)
       Match e bs -> do
          pv <- expr ρ ps e
          classes <- askClasses

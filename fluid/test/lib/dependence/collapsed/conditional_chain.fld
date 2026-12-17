@@ -1,0 +1,11 @@
+def classify(x: int) -> int:
+   if @doc("first") (x < 0):
+      return @doc("false-body") 0
+   elif @doc("second") (x < 10):
+      return 1
+   elif @doc("unreached") (x < 20):
+      return @doc("later-body") 2
+   else:
+      return @doc("else-body") 3
+
+classify(5)

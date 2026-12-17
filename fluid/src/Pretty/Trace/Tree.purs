@@ -124,8 +124,7 @@ appChildren = case _ of
 stmtChildren :: Tr.StmtTrace Tr.TraceRef -> List TraceNode
 stmtChildren = case _ of
    Tr.Return value -> At "" value : Nil
-   Tr.IfTaken conditions branch -> indexed "condition" conditions <> (At "branch " branch : Nil)
-   Tr.IfSkipped conditions -> indexed "condition" conditions
+   Tr.Conditional branches otherwise -> mapWithIndex conditionalBranch branches <> maybe Nil (pure <<< elseBranch) otherwise
    Tr.MatchTaken value _ branch -> At "scrutinee " value : At "branch " branch : Nil
    Tr.MatchFailed value -> At "scrutinee " value : Nil
    Tr.Declare _ -> Nil
@@ -138,6 +137,19 @@ stmtChildren = case _ of
    Tr.TypeAlias _ _ _ -> Nil
    Tr.SeqFull first second -> At "first " first : At "second " second : Nil
    Tr.SeqReturned first _ -> At "first " first : Nil
+   where
+   conditionalBranch i branch =
+      let label = if i == 0 then "if" else "elif " <> show i
+      in case branch of
+         Tr.Taken condition body -> Branch (label <> " (taken)")
+            (At "condition " condition : At "body " body : Nil)
+         Tr.NotTaken condition _ -> Branch (label <> " (not taken)")
+            (At "condition " condition : Branch "body … [not taken]" Nil : Nil)
+         Tr.NotReached condition _ -> Branch (label <> " (not reached)")
+            (Branch ("condition " <> prettyP condition <> " [not evaluated]") Nil : Branch "body … [not taken]" Nil : Nil)
+   elseBranch = case _ of
+      Tr.ElseTaken body -> Branch "else (taken)" (At "body " body : Nil)
+      Tr.ElseNotTaken _ -> Branch "else (not taken)" (Branch "body … [not taken]" Nil : Nil)
 
 traceSummary :: forall a. Tr.Trace (Val Unit) a -> String
 traceSummary = case _ of
@@ -180,8 +192,7 @@ traceSummary = case _ of
 stmtSummary :: forall a. Tr.StmtTrace a -> String
 stmtSummary = case _ of
    Tr.Return _ -> "Return"
-   Tr.IfTaken _ _ -> "IfTaken"
-   Tr.IfSkipped _ -> "IfSkipped"
+   Tr.Conditional _ _ -> "Conditional"
    Tr.MatchTaken _ pattern _ -> "MatchTaken " <> prettyP pattern
    Tr.MatchFailed _ -> "MatchFailed"
    Tr.Declare x -> "Declare " <> x
