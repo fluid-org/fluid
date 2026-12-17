@@ -29,7 +29,7 @@ import Eval (evalProgram)
 import File (File(..), Folder(..), emptyFileCxt, fileCxtIn, loadFile, loadManifest, modulePath, withClasses, withRoots)
 import Classes (ClassTable)
 import Data.Map (Map)
-import Module (Config, ParseFailure(..), loadTopLevel, prepConfig, prepModule)
+import Module (Config, loadTopLevel, prepConfig, prepModule)
 import Module.Defs (ModuleName)
 import Module.Node (NodeT, runNodeT)
 import Node.Encoding (Encoding(..))
@@ -39,7 +39,7 @@ import Node.Path (basenameWithoutExt, concat, dirname)
 import Node.Process (exit')
 import Options.Applicative (Parser, command, execParser, fullDesc, header, help, helper, long, metavar, progDesc, short, some, strArgument, strOption, subparser, switch, (<**>))
 import Options.Applicative.Builder (info)
-import Parse (parseModule, parseProgram)
+import Parse (ParseFailure(..), parseModule, parseProgram)
 import Pretty (prettyP)
 import Expr (Module) as E
 import SExpr (Import(..)) as S
@@ -90,9 +90,9 @@ commandParser = subparser
 
 dispatchCommand ∷ Command → Aff Unit
 dispatchCommand (Parse_ args) = report args do
-   fluidSrc <- loadFile (srcPaths args.local args.fluidSrcPaths) (File args.fileName)
-   pure case (if args.asModule then prettyP <<< fst <$> parseModule fluidSrc else prettyP <<< fst <$> parseProgram fluidSrc) of
-      Left err -> exitCode.prohibited × Just err
+   file × fluidSrc <- loadFile (srcPaths args.local args.fluidSrcPaths) (File args.fileName)
+   pure case (if args.asModule then prettyP <<< fst <$> parseModule (Just file) fluidSrc else prettyP <<< fst <$> parseProgram (Just file) fluidSrc) of
+      Left (ParseFailure msg) -> exitCode.prohibited × Just msg
       Right src -> exitCode.accepted × Just src
 dispatchCommand (Check args) = report args (stages args (const (pure Nothing)))
 dispatchCommand (Evaluate args) = report args $ stages args case _ of
@@ -107,7 +107,7 @@ dispatchCommand (Build { specs, out, timing }) = do
       fluidSrc <- readTextFile UTF8 program
       let options'@{ fluidSrcPaths } = optionsFromJson options
       graph × times <- runNodeT (fileCxtIn (Folder (dirname program))) $ withRoots fluidSrcPaths do
-         fig × times <- figGraphTimed options' fluidSrc
+         fig × times <- figGraphTimed (Just (File program)) options' fluidSrc
          (_ × times) <$> orThrow (encodeFigGraph fig)
       writeTextFile UTF8 (concat [ out, basenameWithoutExt spec ".json" <> ".json" ]) (stringify graph)
       when timing $ log $
@@ -167,17 +167,17 @@ data Prepared = AsProgram Config | AsModule ModuleName { modules :: Map ModuleNa
 -- the run's message. A run failure exits 1.
 stages :: FileArgs -> (Prepared -> NodeT Aff (Maybe String)) -> NodeT Aff (Int × Maybe String)
 stages { local, fileName, fluidSrcPaths, asModule } run = do
-   fluidSrc <- loadFile (srcPaths local fluidSrcPaths) (File fileName)
-   try (runExceptT (prepare fluidSrc)) >>= case _ of
+   file × fluidSrc <- loadFile (srcPaths local fluidSrcPaths) (File fileName)
+   try (runExceptT (prepare file fluidSrc)) >>= case _ of
       Left err -> rejected exitCode.illFormed (message err)
       Right (Left (ParseFailure msg)) -> rejected exitCode.prohibited msg
       Right (Right prepared) -> try (run prepared) >>= case _ of
          Left err -> rejected 1 (message err)
          Right msg -> pure (exitCode.accepted × msg)
    where
-   prepare fluidSrc
+   prepare file fluidSrc
       | asModule = lift moduleName >>= \q -> AsModule q <$> prepModule q
-      | otherwise = AsProgram <$> prepConfig fluidSrc
+      | otherwise = AsProgram <$> prepConfig (Just file) fluidSrc
 
    -- module name of file, relative to its root
    moduleName = do

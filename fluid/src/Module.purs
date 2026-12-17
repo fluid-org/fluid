@@ -6,7 +6,6 @@ import Control.Monad.Except (class MonadError, ExceptT, except, runExceptT)
 import Control.Monad.Reader (ask)
 import Control.Monad.State (runStateT)
 import Control.Monad.Trans.Class (lift)
-import Data.Bifunctor (lmap)
 import Bind (dottedName, pathName, varName)
 import Data.List.NonEmpty (snoc)
 import Data.Either (Either(..), either)
@@ -31,7 +30,7 @@ import Expr (Module, Pattern(..), Stmt, fv)
 import File (class MonadLoad, File(..), FileCxt(..), hasDirectory, loadModuleSource, manifest, modulePath, withClasses)
 import DepGraph (emptyGraph)
 import Module.Defs (ModuleName, builtins, containing, parents)
-import Parse (parseModule, parseProgram)
+import Parse (ParseFailure(..), parseModule, parseProgram)
 import Primitive.Defs (predefined, predefinedClasses)
 import WellFormed (CheckM, checkProgram, checkModule, mainModule, runCheckM)
 import SExpr as S
@@ -44,9 +43,6 @@ import Val (class MonadProgram, EnvAt, ModuleState(..), modifyModuleStore)
 type DependencyGraph = Map ModuleName (List ModuleName)
 
 type Config = { s :: S.Stmt, e :: Stmt, inputs :: EnvAt, classes :: ClassTable }
-
--- Message for source of program or module that fails to parse
-newtype ParseFailure = ParseFailure String
 
 throwParseFailure :: forall m a. MonadError Error m => ExceptT ParseFailure m a -> m a
 throwParseFailure m = runExceptT m >>= either (\(ParseFailure msg) -> throw msg) pure
@@ -102,9 +98,10 @@ loadTopLevel modules imports = do
    modifyModuleStore (_ { depGraph = depGraph })
    pure inputs
 
-prepConfig :: forall m. MonadProgram m => String -> ExceptT ParseFailure m Config
-prepConfig fluidSrc = do
-   s × imports <- except (lmap ParseFailure (parseProgram fluidSrc))
+-- Program with given source, from file if any
+prepConfig :: forall m. MonadProgram m => Maybe File -> String -> ExceptT ParseFailure m Config
+prepConfig file fluidSrc = do
+   s × imports <- except (parseProgram file fluidSrc)
    { result: e, modules: mods, classes } <- prepModules imports (checkProgram imports (named mainModule s))
    lift $ withClasses classes do
       inputs <- loadTopLevel mods imports
@@ -181,8 +178,8 @@ parseModules imports = do
    parseAndCollect path = do
       FileCxt { fluidSrcPaths } <- ask
       lift (loadModuleSource fluidSrcPaths (pathName path)) >>= case _ of
-         Just src -> do
-            mod × _ <- except (lmap (\msg -> ParseFailure (msg <> "\nLoading module " <> quoted (dottedName path))) (parseModule src))
+         Just (file × src) -> do
+            mod × _ <- except (parseModule (Just file) src)
             deps <- lift case mod of S.Module ιs _ -> traverse (importDeps path) ιs
             pure (mod × (deps >>= _.edges) × (deps >>= _.load))
          Nothing -> lift (hasDirectory fluidSrcPaths (File (pathName path))) >>= case _ of

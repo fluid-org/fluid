@@ -16,7 +16,7 @@ import Data.Array as A
 import Data.Either (Either(..))
 import Data.Foldable (for_)
 import Data.Map as Map
-import Data.Maybe (Maybe)
+import Data.Maybe (Maybe(..))
 import Data.Profunctor.Strong ((&&&))
 import Data.Tuple (uncurry)
 import Effect.Aff (message)
@@ -83,15 +83,15 @@ selected :: SelStates 𝕊 -> SelStates 𝔹
 selected s = selStates (isInert s) (isPersistent s) (isTransient s)
 
 -- Build a figure from the figure graph after a round trip through JSON
-loadFig :: forall m. MonadProgram m => Options -> String -> m Fig
-loadFig spec fluidSrc =
-   figGraph spec fluidSrc >>= (encodeFigGraph >=> (stringify >>> jsonParser) >=> decodeFigGraph) >>> orThrow
+loadFig :: forall m. MonadProgram m => Options -> File -> m Fig
+loadFig spec file = do
+   file' × fluidSrc <- loadFile spec.fluidSrcPaths file
+   figGraph (Just file') spec fluidSrc >>= (encodeFigGraph >=> (stringify >>> jsonParser) >=> decodeFigGraph) >>> orThrow
       <#> figure
 
 linkedOutputsTest :: forall m. MonadProgram m => TestLinkedOutputsSpec -> m Fig
 linkedOutputsTest { spec, δ_out, out_expect, inert_expect, file } = do
-   fluidSrc <- loadFile spec.fluidSrcPaths (File file)
-   fig0 <- logTimeWhen timing.loadFig (file <> " loadFig") \_ -> loadFig spec fluidSrc
+   fig0 <- logTimeWhen timing.loadFig (file <> " loadFig") \_ -> loadFig spec (File file)
    let arg = objArg
    let fig = selectOutput (valOf (δ_out arg)) fig0
    v <- logTimeWhen timing.selectionResult file \_ ->
@@ -105,8 +105,7 @@ linkedOutputsSuite testSpecs = testSpecs <#> (_.file &&& (linkedOutputsTest >>> 
 
 linkedInputsTest :: forall m. MonadProgram m => TestLinkedInputsSpec -> m Fig
 linkedInputsTest { spec, δ_in, in_expect, file } = do
-   fluidSrc <- loadFile spec.fluidSrcPaths (File file)
-   fig <- logTimeWhen timing.loadFig (file <> " loadFig") (\_ -> loadFig spec fluidSrc) <#> uncurry selectInput (valOf <$> δ_in)
+   fig <- logTimeWhen timing.loadFig (file <> " loadFig") (\_ -> loadFig spec (File file)) <#> uncurry selectInput (valOf <$> δ_in)
    ρ <- logTimeWhen timing.selectionResult file \_ ->
       pure (selectionResult fig).ρ
    checkSelection in_expect (selected <$> ρ)
@@ -122,8 +121,7 @@ asPersistent s = pairSel ((_ /= bot) <$> projSel Transient s) (Reactive false)
 -- Select output, then make transient selection on intermediate displayed by output selection
 intermediatesTest :: forall m. MonadProgram m => TestIntermediatesSpec -> m Unit
 intermediatesTest { spec, δ_out, intermediate, transient, in_expect, out_expect, file } = do
-   fluidSrc <- loadFile spec.fluidSrcPaths (File file)
-   fig <- loadFig spec fluidSrc <#> selectOutput (valOf (δ_out objArg))
+   fig <- loadFig spec (File file) <#> selectOutput (valOf (δ_out objArg))
    let
       p = A.fromFoldable (Map.keys fig.inertι) ! intermediate
       { ρ, v, ι } = selectionResult $
@@ -148,8 +146,8 @@ illFormedSuite specs = specs <#> (_.file &&& asTest)
 
    asTest :: IllFormedSpec -> m Unit
    asTest { file, expected_error } = do
-      fluidSrc <- loadFile fluidSrcPaths (folder </> File file)
-      result <- catchError (run fluidSrc *> pure (Left unit)) (pure <<< Right)
+      file' × fluidSrc <- loadFile fluidSrcPaths (folder </> File file)
+      result <- catchError (run file' fluidSrc *> pure (Left unit)) (pure <<< Right)
       case result of
          Right err ->
             when (message err /= expected_error)
@@ -157,7 +155,7 @@ illFormedSuite specs = specs <#> (_.file &&& asTest)
                $ "Expected error: " <> expected_error <> "; got: " <> message err
          Left _ -> throw $ "Expected ill-formed: " <> file
 
-   run :: String -> m Unit
-   run fluidSrc = do
-      { e, inputs, classes } <- throwParseFailure (prepConfig fluidSrc)
+   run :: File -> String -> m Unit
+   run file fluidSrc = do
+      { e, inputs, classes } <- throwParseFailure (prepConfig (Just file) fluidSrc)
       void $ evalProgram inputs classes e

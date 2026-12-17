@@ -143,19 +143,20 @@ withRoots roots m = do
 manifest :: Folder -> Manifests -> Set File
 manifest root = Map.lookup root >>> definitely'
 
-loadFileMaybe :: forall m. MonadLoad m => Array Folder -> File -> m (Maybe String)
+-- File under first folder listing it, with contents
+loadFileMaybe :: forall m. MonadLoad m => Array Folder -> File -> m (Maybe (File × String))
 loadFileMaybe folders file = do
    FileCxt { manifests } <- ask
-   case find (\folder -> file ∈ manifest folder manifests) folders of
+   case (_ </> file) <$> find (\folder -> file ∈ manifest folder manifests) folders of
       Nothing -> pure Nothing
-      Just folder -> loadFileFromPath (folder </> file)
+      Just path -> map (path × _) <$> loadFileFromPath path
 
-loadFile :: forall m. MonadLoad m => Array Folder -> File -> m String
+loadFile :: forall m. MonadLoad m => Array Folder -> File -> m (File × String)
 loadFile folders file =
    loadFileMaybe folders file >>= orElse ("File not found in any path: " <> show (searchPaths folders file))
 
--- Source of module at given path.
-loadModuleSource :: forall m. MonadLoad m => Array Folder -> String -> m (Maybe String)
+-- Source file of module at given path, with contents
+loadModuleSource :: forall m. MonadLoad m => Array Folder -> String -> m (Maybe (File × String))
 loadModuleSource folders path = findMapM (loadFileMaybe folders) (moduleFiles path)
    where
    findMapM f = foldr (\x rest -> f x >>= maybe rest (pure <<< Just)) (pure Nothing)

@@ -9,6 +9,7 @@ import Data.Foldable (any, minimum)
 import Data.Map as Map
 import Data.Set (Set)
 import Control.Monad.Error.Class (class MonadError)
+import Control.Monad.Except (except)
 import Control.Monad.Writer.Class (class MonadWriter)
 import Control.Monad.Writer.Trans (runWriterT)
 import Data.List.Lazy (replicateM)
@@ -29,7 +30,7 @@ import Pretty (class Pretty, compare, prettyP)
 import SExpr (Stmt) as SE
 import Test.Benchmark.Util (BenchRow, benchmark, divRow, recordDepGraphSize, recordVisibleGraphSize)
 import Test.Util.Debug (timing)
-import Util (type (×), AffError, EffectError, assertWith, check, error, log', throw, throwLeft, withMsg, (!), (×))
+import Util (type (×), AffError, EffectError, assertWith, check, error, log', throw, withMsg, (!), (×))
 import Util.Map (get, maplet)
 import Val (class MonadProgram, Val, ValWithDoc(..), moduleStore, val, valAt)
 
@@ -40,9 +41,9 @@ fluidSrcPaths = [ Folder "lib", Folder "test/lib" ]
 
 test ∷ forall m. MonadProgram m => File -> String -> Int × Boolean -> m BenchRow
 test file expect (n × _) = do
-   fluidSrc <- loadFile fluidSrcPaths file
+   file' × fluidSrc <- loadFile fluidSrcPaths file
    log' ("**** prepConfig")
-   config <- throwParseFailure (prepConfig fluidSrc)
+   config <- throwParseFailure (prepConfig (Just file') fluidSrc)
    testPretty config.s
    when timing.benchmark (void (runWriterT (testProperties config expect))) -- load modules before measuring
    _ × res <- runWriterT (replicateM n (testProperties config expect))
@@ -117,8 +118,8 @@ selection depGraph eval vertex δv =
 
 testDep :: forall m. MonadProgram m => File -> Query -> m BenchRow
 testDep file query = do
-   fluidSrc <- loadFile fluidSrcPaths file
-   config <- throwParseFailure (prepConfig fluidSrc)
+   file' × fluidSrc <- loadFile fluidSrcPaths file
+   config <- throwParseFailure (prepConfig (Just file') fluidSrc)
    when timing.benchmark (void (runWriterT (run config))) -- load modules before measuring
    _ × row <- runWriterT (replicateM n (run config))
    pure (row `divRow` n)
@@ -186,7 +187,7 @@ testPretty :: forall m. SE.Stmt -> AffError m Unit
 testPretty s = do
    log' ("**** prettyP")
    log' (prettyP s)
-   s' × _ <- throwLeft <#> withMsg "testPretty" $ parseProgram (prettyP s)
+   s' × _ <- withMsg "testPretty" $ throwParseFailure $ except $ parseProgram Nothing (prettyP s)
    unless (s == s') $
       throw ("parse/prettyP round trip:\nOriginal\n" <> prettyP s <> "\nNew\n" <> prettyP s')
 
