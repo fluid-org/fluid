@@ -37,7 +37,7 @@ illFormed_cases =
    , { file: "subscript_matrix_out_of_range.fld", expected_error: "Index (2, 0) out of range" }
    , { file: "subscript_non_dict.fld", expected_error: "Values of type ~__main__.Point cannot be subscripted" }
    , { file: "unreachable_clause.fld", expected_error: "clause f(b) is unreachable\nChecking definition of 'f'" }
-   , { file: "use_before_import.fld", expected_error: "Module 'use_before_import_mod': ParseError on line 2, column 6: imports must precede statements" }
+   , { file: "use_before_import.fld", expected_error: "test/lib/use_before_import_mod.fld:2:6: ParseError: imports must precede statements" }
    ]
 
 -- Run with test/lib/predefined on search path

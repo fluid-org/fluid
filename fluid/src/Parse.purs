@@ -6,7 +6,6 @@ import Control.Alt ((<|>))
 import Control.Lazy (defer)
 import Control.Monad.State (StateT)
 import Data.Array (reverse, some)
-import Data.Bifunctor (lmap)
 import Data.CodePoint.Unicode (isSpace)
 import Bind (Bind, Name, Var, varAnon, (↦))
 import Data.Either (Either(..), isLeft)
@@ -25,7 +24,7 @@ import Data.Traversable (foldr)
 import Literal (Literal(..))
 import Parse.Number (float, imaginary, integer)
 import Parse.Parser (Parser, align, block, braces, brackets, close, commas, context, delim, fields, parens, reserved, reservedOperator, stringLiteral, trailingCommas, variable, whitespace)
-import Parsing (ParseError(..), Position(..), consume, fail, runParserT)
+import Parsing (ParseError, Position, consume, fail, runParserT)
 import Parsing.Combinators (choice, lookAhead, many, many1, notFollowedBy, option, optionMaybe, sepBy1, try, (<?>))
 import Parsing.Expr (Operator(..)) as P
 import Parsing.Expr (OperatorTable, buildExprParser)
@@ -36,7 +35,7 @@ import Operator (Operator(..), assoc, binopSymbol, comparisons, levels, unopSymb
 import Expr (Binop(..), Pattern(..))
 import SExpr (Branch, Clause(..), Expr(..), Import(..), LambdaClause(..), Module(..), Param(..), ParagraphElem(..), Qualifier(..), Stmt(..), TypeDef(..), TypeExpr(..), VarDef(..), VarDefs)
 import Types (Primitive(..), TypeCtr(..), primitiveName, primitives, typeCtrs) as T
-import Util (MayFail, type (+), type (×), nonEmpty, singleton, (×))
+import Util (type (+), type (×), nonEmpty, singleton, (×))
 
 pattern :: Parser Pattern
 pattern = defer \_ -> do
@@ -581,15 +580,10 @@ moduleImports (Module ιs _) = importName <$> ιs
 topLevel :: forall a. Parser a -> Parser a
 topLevel p = whitespace *> withPos p <* whitespace <* eof
 
-parse :: forall a. Parser a -> String -> MayFail a
-parse parser input =
-   lmap printError $ runIndent $ runParserT input parser
-   where
-   printError :: ParseError -> String
-   printError (ParseError msg (Position { line, column })) =
-      "ParseError on line " <> show line <> ", column " <> show column <> ": " <> msg
+parse :: forall a. Parser a -> String -> Either ParseError a
+parse parser input = runIndent $ runParserT input parser
 
-parseProgram :: String -> MayFail (Stmt × List Import)
+parseProgram :: String -> Either ParseError (Stmt × List Import)
 parseProgram src = parse (topLevel programBody) src
    where
    programBody = do
@@ -597,5 +591,5 @@ parseProgram src = parse (topLevel programBody) src
       s <- many1 (align topStmt) <#> foldr1Seq
       pure (s × ιs)
 
-parseModule :: String -> MayFail (Module × List Name)
+parseModule :: String -> Either ParseError (Module × List Name)
 parseModule src = parse (topLevel module_) src <#> \m -> m × moduleImports m

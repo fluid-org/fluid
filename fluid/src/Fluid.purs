@@ -90,12 +90,10 @@ commandParser = subparser
 
 dispatchCommand ∷ Command → Aff Unit
 dispatchCommand (Parse_ args) = report args do
-   fluidSrc <- loadFile (srcPaths args.local args.fluidSrcPaths) file
+   file × fluidSrc <- loadFile (srcPaths args.local args.fluidSrcPaths) (File args.fileName)
    pure case (if args.asModule then prettyP <<< fst <$> parseModule fluidSrc else prettyP <<< fst <$> parseProgram fluidSrc) of
-      Left err -> exitCode.prohibited × Just (failureMessage (InProgram (Just file) err))
+      Left err -> exitCode.prohibited × Just (failureMessage (ParseFailure (Just file) err))
       Right src -> exitCode.accepted × Just src
-   where
-   file = File args.fileName
 dispatchCommand (Check args) = report args (stages args (const (pure Nothing)))
 dispatchCommand (Evaluate args) = report args $ stages args case _ of
    AsProgram { e, inputs, classes } -> evalProgram inputs classes e <#> \{ g, out } -> Just (prettyP (valAt g out))
@@ -169,23 +167,21 @@ data Prepared = AsProgram Config | AsModule ModuleName { modules :: Map ModuleNa
 -- the run's message. A run failure exits 1.
 stages :: FileArgs -> (Prepared -> NodeT Aff (Maybe String)) -> NodeT Aff (Int × Maybe String)
 stages { local, fileName, fluidSrcPaths, asModule } run = do
-   fluidSrc <- loadFile (srcPaths local fluidSrcPaths) file
-   try (runExceptT (prepare fluidSrc)) >>= case _ of
+   file × fluidSrc <- loadFile (srcPaths local fluidSrcPaths) (File fileName)
+   try (runExceptT (prepare file fluidSrc)) >>= case _ of
       Left err -> rejected exitCode.illFormed (message err)
       Right (Left failure) -> rejected exitCode.prohibited (failureMessage failure)
       Right (Right prepared) -> try (run prepared) >>= case _ of
          Left err -> rejected 1 (message err)
          Right msg -> pure (exitCode.accepted × msg)
    where
-   file = File fileName
-
-   prepare fluidSrc
+   prepare file fluidSrc
       | asModule = lift moduleName >>= \q -> AsModule q <$> prepModule q
       | otherwise = AsProgram <$> prepConfig (Just file) fluidSrc
 
    -- module name of file, relative to its root
    moduleName = do
-      path <- modulePath file # orElse ("Not a source file: " <> fileName)
+      path <- modulePath (File fileName) # orElse ("Not a source file: " <> fileName)
       NEL.fromFoldable (split (Pattern "/") path) # orElse "Empty module name"
 
    rejected code msg = pure (code × Just (fromMaybe msg (Array.head (split (Pattern "\n") msg))))

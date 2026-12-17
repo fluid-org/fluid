@@ -52,8 +52,8 @@ optionsFromJson spec@{ ignoreInputs, linking, rowFilter } =
 -- Times in milliseconds (evaluation includes loading of modules); dependence graph size in vertices
 type Timing = { evaluate :: Number, materialise :: Number, vertices :: Int }
 
-figGraph :: forall m. MonadProgram m => Options -> String -> m FigGraph
-figGraph options fluidSrc = fst <$> figGraphTimed Nothing options fluidSrc
+figGraph :: forall m. MonadProgram m => Maybe File -> Options -> String -> m FigGraph
+figGraph file options fluidSrc = fst <$> figGraphTimed file options fluidSrc
 
 -- Take documented leaves of visible graph (other than output) as inputs of figure
 figGraphTimed :: forall m. MonadProgram m => Maybe File -> Options -> String -> m (FigGraph × Timing)
@@ -89,4 +89,4 @@ figGraphTimed file { linking, ignoreInputs, rowFilter } fluidSrc = do
    clock = liftEffect (now <#> unInstant >>> unwrap)
 
 loadFig :: forall m. MonadProgram m => Options -> String -> m Fig
-loadFig options fluidSrc = figure <$> figGraph options fluidSrc
+loadFig options fluidSrc = figure <$> figGraph Nothing options fluidSrc
