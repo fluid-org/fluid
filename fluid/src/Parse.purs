@@ -6,6 +6,7 @@ import Control.Alt ((<|>))
 import Control.Lazy (defer)
 import Control.Monad.State (StateT)
 import Data.Array (reverse, some)
+import Data.Bifunctor (lmap)
 import Data.CodePoint.Unicode (isSpace)
 import Bind (Bind, Name, Var, varAnon, (↦))
 import Data.Either (Either(..), isLeft)
@@ -16,6 +17,8 @@ import Data.List (List(..), dropWhile, nub, (:))
 import Data.List.NonEmpty (NonEmptyList(..), cons, toList)
 import Data.Map (lookup)
 import Data.Maybe (Maybe(..), maybe)
+import Data.Newtype (unwrap)
+import File (File)
 import Data.NonEmpty ((:|))
 import Data.String (codePointFromChar)
 import Data.String.CodeUnits as SCU
@@ -24,7 +27,7 @@ import Data.Traversable (foldr)
 import Literal (Literal(..))
 import Parse.Number (float, imaginary, integer)
 import Parse.Parser (Parser, align, block, braces, brackets, close, commas, context, delim, fields, parens, reserved, reservedOperator, stringLiteral, trailingCommas, variable, whitespace)
-import Parsing (ParseError, Position, consume, fail, runParserT)
+import Parsing (ParseError(..), Position(..), consume, fail, runParserT)
 import Parsing.Combinators (choice, lookAhead, many, many1, notFollowedBy, option, optionMaybe, sepBy1, try, (<?>))
 import Parsing.Expr (Operator(..)) as P
 import Parsing.Expr (OperatorTable, buildExprParser)
@@ -580,16 +583,23 @@ moduleImports (Module ιs _) = importName <$> ιs
 topLevel :: forall a. Parser a -> Parser a
 topLevel p = whitespace *> withPos p <* whitespace <* eof
 
-parse :: forall a. Parser a -> String -> Either ParseError a
-parse parser input = runIndent $ runParserT input parser
+-- Message for source of program or module that fails to parse
+newtype ParseFailure = ParseFailure String
 
-parseProgram :: String -> Either ParseError (Stmt × List Import)
-parseProgram src = parse (topLevel programBody) src
+parse :: forall a. Parser a -> Maybe File -> String -> Either ParseFailure a
+parse parser file input = lmap failure $ runIndent $ runParserT input parser
+   where
+   failure :: ParseError -> ParseFailure
+   failure (ParseError msg (Position { line, column })) = ParseFailure $
+      maybe "<inline-src>" unwrap file <> ":" <> show line <> ":" <> show column <> ": ParseError: " <> msg
+
+parseProgram :: Maybe File -> String -> Either ParseFailure (Stmt × List Import)
+parseProgram file src = parse (topLevel programBody) file src
    where
    programBody = do
       ιs <- many (align import_)
       s <- many1 (align topStmt) <#> foldr1Seq
       pure (s × ιs)
 
-parseModule :: String -> Either ParseError (Module × List Name)
-parseModule src = parse (topLevel module_) src <#> \m -> m × moduleImports m
+parseModule :: Maybe File -> String -> Either ParseFailure (Module × List Name)
+parseModule file src = parse (topLevel module_) file src <#> \m -> m × moduleImports m

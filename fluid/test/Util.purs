@@ -5,16 +5,15 @@ import Prelude hiding (absurd, compare)
 import App.Util (SelStates, SelectionType(..), Selector, SetSel, getPersistent, unselected)
 import App.Util.Selector (ObjArg, objArg)
 import Data.Array as A
-import Data.Bifunctor (lmap)
 import Data.Foldable (any, minimum)
 import Data.Map as Map
 import Data.Set (Set)
 import Control.Monad.Error.Class (class MonadError)
+import Control.Monad.Except (except)
 import Control.Monad.Writer.Class (class MonadWriter)
 import Control.Monad.Writer.Trans (runWriterT)
 import Data.List.Lazy (replicateM)
 import Data.Maybe (Maybe(..), fromMaybe)
-import Data.Newtype (unwrap)
 import Data.String (joinWith, trim)
 import Data.String (Pattern(..), codePointFromChar, drop, length, null, split) as S
 import Data.String.CodePoints (takeWhile) as S
@@ -24,14 +23,14 @@ import Eval (Eval, documentedAs, evalProgram, visibleGraph)
 import DepGraph (DepGraph, Labelling, bwd, fwd, selected)
 import File (File, Folder(..), loadFile)
 import Lattice (class BotOf, class MeetSemilattice, class Neg, DepKind(..), botOf, 𝔹)
-import Module (Config, parseFailure, prepConfig, throwParseFailure)
+import Module (Config, prepConfig, throwParseFailure)
 import Parse (parseProgram)
 import Path (Path, Vertex)
 import Pretty (class Pretty, compare, prettyP)
 import SExpr (Stmt) as SE
 import Test.Benchmark.Util (BenchRow, benchmark, divRow, recordDepGraphSize, recordVisibleGraphSize)
 import Test.Util.Debug (timing)
-import Util (type (×), AffError, EffectError, assertWith, check, error, log', orThrow, throw, withMsg, (!), (×))
+import Util (type (×), AffError, EffectError, assertWith, check, error, log', throw, withMsg, (!), (×))
 import Util.Map (get, maplet)
 import Val (class MonadProgram, Val, ValWithDoc(..), moduleStore, val, valAt)
 
@@ -188,8 +187,7 @@ testPretty :: forall m. SE.Stmt -> AffError m Unit
 testPretty s = do
    log' ("**** prettyP")
    log' (prettyP s)
-   s' × _ <- withMsg "testPretty" $ orThrow $
-      lmap (unwrap <<< parseFailure Nothing) (parseProgram (prettyP s))
+   s' × _ <- withMsg "testPretty" $ throwParseFailure $ except $ parseProgram Nothing (prettyP s)
    unless (s == s') $
       throw ("parse/prettyP round trip:\nOriginal\n" <> prettyP s <> "\nNew\n" <> prettyP s')
 

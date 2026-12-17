@@ -19,7 +19,6 @@ import Data.Either (Either(..))
 import Data.List (List(..), (:))
 import Data.List.NonEmpty as NEL
 import Data.Maybe (Maybe(..), fromMaybe, maybe)
-import Data.Newtype (unwrap)
 import Data.String (Pattern(..), joinWith, split, stripPrefix)
 import Data.Tuple (fst)
 import Effect (Effect)
@@ -30,7 +29,7 @@ import Eval (evalProgram)
 import File (File(..), Folder(..), emptyFileCxt, fileCxtIn, loadFile, loadManifest, modulePath, withClasses, withRoots)
 import Classes (ClassTable)
 import Data.Map (Map)
-import Module (Config, ParseFailure(..), loadTopLevel, parseFailure, prepConfig, prepModule)
+import Module (Config, loadTopLevel, prepConfig, prepModule)
 import Module.Defs (ModuleName)
 import Module.Node (NodeT, runNodeT)
 import Node.Encoding (Encoding(..))
@@ -40,7 +39,7 @@ import Node.Path (basenameWithoutExt, concat, dirname)
 import Node.Process (exit')
 import Options.Applicative (Parser, command, execParser, fullDesc, header, help, helper, long, metavar, progDesc, short, some, strArgument, strOption, subparser, switch, (<**>))
 import Options.Applicative.Builder (info)
-import Parse (parseModule, parseProgram)
+import Parse (ParseFailure(..), parseModule, parseProgram)
 import Pretty (prettyP)
 import Expr (Module) as E
 import SExpr (Import(..)) as S
@@ -92,8 +91,8 @@ commandParser = subparser
 dispatchCommand ∷ Command → Aff Unit
 dispatchCommand (Parse_ args) = report args do
    file × fluidSrc <- loadFile (srcPaths args.local args.fluidSrcPaths) (File args.fileName)
-   pure case (if args.asModule then prettyP <<< fst <$> parseModule fluidSrc else prettyP <<< fst <$> parseProgram fluidSrc) of
-      Left err -> exitCode.prohibited × Just (unwrap (parseFailure (Just file) err))
+   pure case (if args.asModule then prettyP <<< fst <$> parseModule (Just file) fluidSrc else prettyP <<< fst <$> parseProgram (Just file) fluidSrc) of
+      Left (ParseFailure msg) -> exitCode.prohibited × Just msg
       Right src -> exitCode.accepted × Just src
 dispatchCommand (Check args) = report args (stages args (const (pure Nothing)))
 dispatchCommand (Evaluate args) = report args $ stages args case _ of

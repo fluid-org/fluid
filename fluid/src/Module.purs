@@ -6,7 +6,6 @@ import Control.Monad.Except (class MonadError, ExceptT, except, runExceptT)
 import Control.Monad.Reader (ask)
 import Control.Monad.State (runStateT)
 import Control.Monad.Trans.Class (lift)
-import Data.Bifunctor (lmap)
 import Bind (dottedName, pathName, varName)
 import Data.List.NonEmpty (snoc)
 import Data.Either (Either(..), either)
@@ -17,8 +16,7 @@ import Data.List.NonEmpty as NEL
 import Data.String (Pattern(..), split)
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), maybe)
-import Data.Newtype (class Newtype, unwrap)
+import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
 import Data.Traversable (for, traverse)
@@ -32,8 +30,7 @@ import Expr (Module, Pattern(..), Stmt, fv)
 import File (class MonadLoad, File(..), FileCxt(..), hasDirectory, loadModuleSource, manifest, modulePath, withClasses)
 import DepGraph (emptyGraph)
 import Module.Defs (ModuleName, builtins, containing, parents)
-import Parse (parseModule, parseProgram)
-import Parsing (ParseError(..), Position(..))
+import Parse (ParseFailure(..), parseModule, parseProgram)
 import Primitive.Defs (predefined, predefinedClasses)
 import WellFormed (CheckM, checkProgram, checkModule, mainModule, runCheckM)
 import SExpr as S
@@ -46,15 +43,6 @@ import Val (class MonadProgram, EnvAt, ModuleState(..), modifyModuleStore)
 type DependencyGraph = Map ModuleName (List ModuleName)
 
 type Config = { s :: S.Stmt, e :: Stmt, inputs :: EnvAt, classes :: ClassTable }
-
--- Message for source of program or module that fails to parse
-newtype ParseFailure = ParseFailure String
-
-derive instance Newtype ParseFailure _
-
-parseFailure :: Maybe File -> ParseError -> ParseFailure
-parseFailure file (ParseError msg (Position { line, column })) = ParseFailure $
-   maybe "<inline-src>" unwrap file <> ":" <> show line <> ":" <> show column <> ": ParseError: " <> msg
 
 throwParseFailure :: forall m a. MonadError Error m => ExceptT ParseFailure m a -> m a
 throwParseFailure m = runExceptT m >>= either (\(ParseFailure msg) -> throw msg) pure
@@ -113,7 +101,7 @@ loadTopLevel modules imports = do
 -- Program with given source, from file if any
 prepConfig :: forall m. MonadProgram m => Maybe File -> String -> ExceptT ParseFailure m Config
 prepConfig file fluidSrc = do
-   s × imports <- except (lmap (parseFailure file) (parseProgram fluidSrc))
+   s × imports <- except (parseProgram file fluidSrc)
    { result: e, modules: mods, classes } <- prepModules imports (checkProgram imports (named mainModule s))
    lift $ withClasses classes do
       inputs <- loadTopLevel mods imports
@@ -191,7 +179,7 @@ parseModules imports = do
       FileCxt { fluidSrcPaths } <- ask
       lift (loadModuleSource fluidSrcPaths (pathName path)) >>= case _ of
          Just (file × src) -> do
-            mod × _ <- except (lmap (parseFailure (Just file)) (parseModule src))
+            mod × _ <- except (parseModule (Just file) src)
             deps <- lift case mod of S.Module ιs _ -> traverse (importDeps path) ιs
             pure (mod × (deps >>= _.edges) × (deps >>= _.load))
          Nothing -> lift (hasDirectory fluidSrcPaths (File (pathName path))) >>= case _ of
