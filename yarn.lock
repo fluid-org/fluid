@@ -590,6 +590,8 @@ __metadata:
     "@codemirror/state": "npm:^6.5.2"
     "@codemirror/theme-one-dark": "npm:^6.1.3"
     "@codemirror/view": "npm:^6.38.3"
+    "@fontsource/fira-code": "npm:^5.2.7"
+    "@fontsource/roboto": "npm:^5.2.9"
     "@lezer/python": "npm:^1.1.18"
     benchmark: "npm:^2.1.4"
     commander: "npm:^12.1.0"

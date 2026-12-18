@@ -104,12 +104,9 @@ export const main = async () => {
    ])
 
    await testURL("methane", [
-      async page => await waitFor(page, "#fig svg:nth-of-type(1)")
-   ])
-
-   await testURL("methane-element.html", [
       async page => {
          await waitFor(page, "fluid-figure#fig svg:nth-of-type(1)")
+         await clickToggle(page)
          await waitFor(page, "#fig-input table")
       }
    ])

@@ -20,6 +20,7 @@
     "CHANGELOG.md",
     "dist/fluid/shared",
     "dist/fluid/lib",
+    "dist/web",
     "output-es",
     "script/test-website.sh",
     "script/util",
@@ -36,6 +37,7 @@
     "build-test": "./script/build-test.sh",
     "spec-compliance": "./script/spec-compliance.sh",
     "bundle-fluid": "./script/bundle-fluid.sh",
+    "bundle-web": "./script/bundle-web.sh",
     "fluid": "node ./dist/fluid/shared/fluid.mjs",
     "test": "./script/test.sh",
     "test-browser": "./script/test.sh --browsers=Chrome --singleRun=false",
@@ -58,6 +60,8 @@
     "util": "^0.12.5"
   },
   "devDependencies": {
+    "@fontsource/fira-code": "^5.2.7",
+    "@fontsource/roboto": "^5.2.9",
     "esbuild": "^0.25.8",
     "gh-pages": "^6.1.1",
     "karma": "6.4.0",

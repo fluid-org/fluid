@@ -39,6 +39,8 @@ rm -f "$DEST/package.json.bak"
 # Recreate symlinks pointing into node_modules
 rm -rf "$DEST/$WEBSITE_LIB_ROOT"
 ln -s "../../../$NPM_ROOT/$DIST_LIB_ROOT" "$DEST/$WEBSITE_LIB_ROOT"
+rm -rf "$DEST/$WEBSITE_WEB_ROOT"
+ln -s "../../../$NPM_ROOT/$WEB_ROOT" "$DEST/$WEBSITE_WEB_ROOT"
 
 echo ""
 echo "Installed to $DEST. To run:"

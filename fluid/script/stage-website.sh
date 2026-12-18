@@ -30,10 +30,9 @@ rm -f "$DEST/package.json.bak"
 rm -f "$DEST/$WEBSITE_LIB_ROOT"
 cp -r "$LIB_ROOT" "$DEST/$WEBSITE_LIB_ROOT"
 
-# script and styles of fluid-figure element
-rm -f "$DEST/static/fluid-element.js" "$DEST/static/view-styles.css"
-cp dist/element/fluid.js "$DEST/static/fluid-element.js"
-cp web/lib/view-styles.css "$DEST/static/view-styles.css"
+# page assets
+rm -f "$DEST/$WEBSITE_WEB_ROOT"
+cp -r "$WEB_ROOT" "$DEST/$WEBSITE_WEB_ROOT"
 
 rm -rf "$WEBSITE_SHARED"
 mkdir -p "$(dirname "$WEBSITE_SHARED")"
