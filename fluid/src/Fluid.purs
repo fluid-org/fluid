@@ -40,13 +40,16 @@ import Node.Process (exit')
 import Options.Applicative (Parser, command, execParser, fullDesc, header, help, helper, int, long, metavar, option, progDesc, short, some, strArgument, strOption, subparser, switch, value, (<**>))
 import Options.Applicative.Builder (info)
 import Parse (parseModule, parseProgram)
+import Path (Vertex(..))
 import Pretty (prettyP)
 import Pretty.Trace.Tree (renderTrace)
 import Pretty.Trace.Collapsed (renderExplanationTree)
 import Expr (Module) as E
 import SExpr (Import(..)) as S
-import Trace.Explain (explainAt, explanationState)
+import Trace (TraceRef(..))
+import Trace.Explain (contractHidden, explainAt, explanationState)
 import Trace.Select (selectPosition)
+import Trace.Term (TraceTerm(..))
 import Util (type (×), orElse, orThrow, throw, withMsg, (×))
 import Val (valAt)
 
@@ -65,6 +68,7 @@ type BuildArgs =
 
 type ExplainArgs =
    { file :: FileArgs
+   , vertex :: Maybe Vertex
    , document :: Maybe String
    , occurrence :: Maybe Int
    , at :: String
@@ -90,10 +94,11 @@ parseBuildArgs = ado
 parseExplainArgs :: Parser ExplainArgs
 parseExplainArgs = ado
    file <- parseFileArgs
+   vertex <- optional (Vertex <$> option int (long "vertex" <> metavar "ID" <> help "Explain a value vertex by its numeric ID from fluid trace"))
    document <- optional (strOption (long "doc" <> metavar "NAME" <> help "Select a documented value instead of the output"))
    occurrence <- optional (option int (long "occurrence" <> metavar "N" <> help "Zero-based occurrence of a repeated documentation label"))
    at <- strOption (long "at" <> metavar "PATH" <> value "" <> help "Value path, e.g. [0][1], [2,2], [\"key\"] or .field; indices are zero-based")
-   in { file, document, occurrence, at }
+   in { file, vertex, document, occurrence, at }
 
 parseManifest :: Parser (NonEmptyList String)
 parseManifest = some (strArgument (metavar "DIR" <> help "Directory to write manifests under"))
@@ -104,7 +109,7 @@ commandParser = subparser
         <> command "check" (info (Check <$> parseFileArgs) (progDesc "Check a file statically, with the exit codes of a PurePy checker"))
         <> command "evaluate" (info (Evaluate <$> parseFileArgs) (progDesc "Check and evaluate a file, printing its value; exit 1 on failure"))
         <> command "trace" (info ((Trace_ <$> parseFileArgs) <**> helper) (progDesc "Evaluate a program and print its recorded rule graph"))
-        <> command "explain" (info ((Explain <$> parseExplainArgs) <**> helper) (progDesc "Explain an output or documented value without changing visibility"))
+        <> command "explain" (info ((Explain <$> parseExplainArgs) <**> helper) (progDesc "Explain a selected value without changing visibility"))
         <> command "build" (info (Build <$> parseBuildArgs) (progDesc "Write the figure graph of each figure"))
         <> command "manifest" (info (Manifest <$> parseManifest) (progDesc "Write manifest.json into each directory with .fld files beneath it"))
    )
@@ -123,12 +128,16 @@ dispatchCommand (Trace_ args) = report args $ stages args case _ of
    AsProgram { e, inputs, classes } -> Just <<< renderTrace <$> evalProgram inputs classes e
    AsModule _ _ -> throw "Tracing modules is not supported"
 
-dispatchCommand (Explain { file, document, occurrence, at }) = report file $ stages file case _ of
+dispatchCommand (Explain { file, vertex, document, occurrence, at }) = report file $ stages file case _ of
    AsProgram { e, inputs, classes } -> do
       ev <- evalProgram inputs classes e
-      selected <- orThrow (selectPosition ev document occurrence at)
-      let state = explanationState ev.g (visible ev)
-      pure (Just (renderExplanationTree ev.g state selected (explainAt ev.g state selected)))
+      selected <- orThrow (selectPosition ev vertex document occurrence at)
+      let
+         state = explanationState ev.g (visible ev)
+         term = case vertex, selected of
+            Just _, _ × Nil -> contractHidden ev.g state (Hole (ValueRef selected))
+            _, _ -> explainAt ev.g state selected
+      pure (Just (renderExplanationTree ev.g state selected term))
    AsModule _ _ -> throw "Explaining modules is not supported"
 dispatchCommand (Build { specs, out, timing }) = do
    mkdir' out { recursive: true, mode: permsAll }

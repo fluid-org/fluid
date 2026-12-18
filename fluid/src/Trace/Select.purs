@@ -14,7 +14,7 @@ import DepGraph (paths, positions)
 import Eval (Eval, documentedAs)
 import Literal (Literal(..))
 import Parse (parseProgram)
-import Path (Path, Position, Step(..), Vertex)
+import Path (Path, Position, Step(..), Vertex(..))
 import SExpr as S
 import Util (MayFail, (×))
 
@@ -43,27 +43,33 @@ parseValuePath selection = do
 
 --resolve user-facing selection flags to the execution's vertex and path
 --duplicate documentation labels require an explicit zero-based occurrence index
-selectPosition :: Eval -> Maybe String -> Maybe Int -> String -> MayFail Position
-selectPosition ev document occurrence selection = do
-    vertex <- selectVertex
+selectPosition :: Eval -> Maybe Vertex -> Maybe String -> Maybe Int -> String -> MayFail Position
+selectPosition ev vertex document occurrence selection = do
+    selected <- selectVertex
     path <- parseValuePath selection
-    case Map.lookup vertex ev.g.vals of
-        Just value | any (fst >>> (_ == path)) (positions (paths value)) -> Right (vertex × path)
+    case Map.lookup selected ev.g.vals of
+        Just value | any (fst >>> (_ == path)) (positions (paths value)) -> Right (selected × path)
         _ -> Left ("Value path does not exist: " <> selection)
     where
     selectVertex :: MayFail Vertex
-    selectVertex = case document, occurrence of
-        Nothing, Nothing -> Right ev.out
-        Nothing, Just _ -> Left "--occurrence requires --doc"
-        Just name, requested ->
+    selectVertex = case vertex, document, occurrence of
+        Just _, Just _, _ -> Left "--vertex cannot be used with --doc"
+        _, Nothing, Just _ -> Left "--occurrence requires --doc"
+        Just v@(Vertex id), Nothing, Nothing
+            | id < 0 -> Left "--vertex must be non-negative"
+            | Map.member v ev.g.vals -> Right v
+            | Map.member v ev.g.traces -> Left ("Vertex #" <> show id <> " has no value")
+            | otherwise -> Left ("No vertex #" <> show id)
+        Nothing, Nothing, Nothing -> Right ev.out
+        Nothing, Just name, requested ->
             let matches = documentedAs ev.g name
             in case requested of
                 Just i | i < 0 -> Left "--occurrence must be non-negative"
                 Just i -> case Array.index matches i of
-                    Just vertex -> Right vertex
+                    Just matching -> Right matching
                     Nothing -> Left ("No occurrence " <> show i <> " for documented value " <> show name)
                 Nothing -> case matches of
                     [] -> Left ("No documented value named " <> show name)
-                    [ vertex ] -> Right vertex
+                    [ matching ] -> Right matching
                     _ -> Left ("Documented value " <> show name <> " has " <> show (Array.length matches) <>
                         " occurrences; select one with --occurrence (zero-based)")
