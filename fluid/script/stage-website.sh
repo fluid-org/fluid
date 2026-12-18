@@ -30,7 +30,6 @@ rm -f "$DEST/package.json.bak"
 rm -f "$DEST/$WEBSITE_LIB_ROOT"
 cp -r "$LIB_ROOT" "$DEST/$WEBSITE_LIB_ROOT"
 
-# page assets
 rm -f "$DEST/$WEBSITE_WEB_ROOT"
 cp -r "$WEB_ROOT" "$DEST/$WEBSITE_WEB_ROOT"
 

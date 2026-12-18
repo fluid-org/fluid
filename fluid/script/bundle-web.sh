@@ -3,13 +3,12 @@
 set -xe
 . "$(dirname "$0")/util/paths.sh"
 
-# Folder of installed font package
-font() {
+font_dir() {
    dirname "$(node -p "require.resolve('@fontsource/$1/package.json')")"
 }
 
-ROBOTO=$(font roboto)
-FIRA_CODE=$(font fira-code)
+ROBOTO=$(font_dir roboto)
+FIRA_CODE=$(font_dir fira-code)
 
 rm -rf "$WEB_ROOT"
 mkdir -p "$WEB_ROOT/files"
