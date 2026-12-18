@@ -42,7 +42,7 @@ import Options.Applicative.Builder (info)
 import Parse (parseModule, parseProgram)
 import Pretty (prettyP)
 import Pretty.Trace.Tree (renderTrace)
-import Pretty.Trace.Collapsed (renderExplanation)
+import Pretty.Trace.Collapsed (renderExplanationTree)
 import Expr (Module) as E
 import SExpr (Import(..)) as S
 import Trace.Explain (explainAt, explanationState)
@@ -128,7 +128,7 @@ dispatchCommand (Explain { file, document, occurrence, at }) = report file $ sta
       ev <- evalProgram inputs classes e
       selected <- orThrow (selectPosition ev document occurrence at)
       let state = explanationState ev.g (visible ev)
-      pure (Just (renderExplanation ev.g state selected (explainAt ev.g state selected)))
+      pure (Just (renderExplanationTree ev.g state selected (explainAt ev.g state selected)))
    AsModule _ _ -> throw "Explaining modules is not supported"
 dispatchCommand (Build { specs, out, timing }) = do
    mkdir' out { recursive: true, mode: permsAll }

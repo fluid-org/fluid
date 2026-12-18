@@ -21,7 +21,7 @@ import Module (prepConfig, throwParseFailure)
 import Path (Position, Step(..), Vertex(..))
 import Pretty (prettyP)
 import Pretty.Trace.Tree (renderTrace)
-import Pretty.Trace.Collapsed (renderCollapsed, renderCollapsedWithBindings, renderExplanation)
+import Pretty.Trace.Collapsed (renderCollapsed, renderCollapsedWithBindings, renderExplanation, renderExplanationTree)
 import Test.Util (TestSuite, checkPretty, fluidSrcPaths)
 import Trace as Tr
 import Trace.Term (TraceTerm(..), holes, traceToTerm)
@@ -573,6 +573,23 @@ traceTests =
         let state = explanationState ev.g Set.empty
         checkPretty "sq 3 ▷ ⇓ 9"
            (renderExplanation ev.g state (ev.out × Nil) (explainAt ev.g state (ev.out × Nil)))
+   , "trace/explanation tree follows rendered holes" × do
+        program <- loadFile fluidSrcPaths (File "dependence/collapsed/sq_sum_argument.fld")
+        ev <- evaluate program "9"
+        let state = explanationState ev.g (visible ev)
+        let selected = ev.out × Nil
+        check
+           (renderExplanationTree ev.g state selected (explainAt ev.g state selected) ==
+              "sq · ▷ ⇓ 9\n└─ sum  · + · ⇓ 3\n   ├─ a  1 ⇓ 1\n   └─ b  2 ⇓ 2")
+           "Expected the documented sum and both inputs under the suppressed call"
+   , "trace/explanation tree marks repeated references" × do
+        ev <- evaluate "a: int = @doc(\"a\") 2\na + a\n" "4"
+        let state = explanationState ev.g (visible ev)
+        let selected = ev.out × Nil
+        check
+           (renderExplanationTree ev.g state selected (explainAt ev.g state selected) ==
+              "· + · ⇓ 4\n├─ a  2 ⇓ 2\n└─ ↩ a ⇓ 2")
+           "Expected both holes in order and one full explanation of the shared input"
    , "trace/inline bindings quote string values" × do
         ev <- evaluate "s: str = \"a{b}\"\nlen(s)\n" "4"
         let state = explanationState ev.g Set.empty

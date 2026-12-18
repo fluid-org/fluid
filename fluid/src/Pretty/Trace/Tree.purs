@@ -1,4 +1,4 @@
-module Pretty.Trace.Tree (renderTrace, valueAt, valueSummary) where
+module Pretty.Trace.Tree (TreePosition, positionChildren, renderTrace, valueAt, valueSummary) where
 
 import Prelude
 
@@ -68,7 +68,7 @@ refName :: Tr.TraceRef -> String
 refName (Tr.ValueRef p) = pathName p
 refName (Tr.StmtRef (Vertex a)) = "#" <> show a
 
-positionChildren :: String -> List TraceNode -> List (TreePosition × TraceNode)
+positionChildren :: forall a. String -> List a -> List (TreePosition × a)
 positionChildren prefix = foldr position Nil
    where
    position node Nil =
