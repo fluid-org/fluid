@@ -5,14 +5,14 @@
 	import '@fontsource/fira-code/400.css';
 
 	import { version } from '@fluid-org/fluid';
-	import favicon from '$lib/assets/image/favicon.ico';
+	import { base } from '$app/paths';
 
 	let { children } = $props();
 </script>
 
 <svelte:head>
 	<meta name="generator" content="Fluid {version}" />
-	<link rel="icon" href={favicon} />
+	<link rel="icon" href="{base}/favicon.ico" />
 </svelte:head>
 
 
