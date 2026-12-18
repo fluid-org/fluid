@@ -29,6 +29,7 @@ ALL_ITEMS=$(gh api graphql --paginate -f org="$ORG" -F project="$PROJECT" -f que
                 number
                 title
                 state
+                closedAt
                 milestone { title }
                 repository { name }
               }
@@ -68,6 +69,7 @@ OPEN_ISSUES=$(gh api graphql --paginate -f org="$ORG" -f repo="$REPO" -f query='
 
 ON_BOARD=$(echo "$ALL_ITEMS" | jq -cs 'add | map(.content.number)')
 CLOSED_MILESTONES=$(gh api "repos/$ORG/$REPO/milestones?state=closed" --jq '[.[].title]')
+EARLIEST_OPEN_MILESTONE=$(gh api "repos/$ORG/$REPO/milestones?state=open" --jq '[.[].created_at] | min | tojson')
 ACTIVE_STATUSES=$(jq -cn --arg s "$ACTIVE" '$s | split(",") | map(ltrimstr(" ") | rtrimstr(" "))')
 
 check() {
@@ -100,6 +102,10 @@ check "Milestoned issues are not Proposed" "$ALL_ITEMS" \
 check "Active issues have a milestone" "$ALL_ITEMS" \
   'select(.content.state == "OPEN" and .content.milestone == null and (.fieldValueByName.name as $s | '"$ACTIVE_STATUSES"' | index($s)))' \
   '"#\(.content.number) (\(.content.title)): \(.fieldValueByName.name) but no milestone"'
+
+check "Done issues closed since creation of earliest open milestone have milestone" "$ALL_ITEMS" \
+  'select(.content.state == "CLOSED" and .content.milestone == null and .fieldValueByName.name == "Done" and ('"$EARLIEST_OPEN_MILESTONE"' as $t | $t != null and .content.closedAt >= $t))' \
+  '"#\(.content.number) (\(.content.title)): Done without milestone, closed \(.content.closedAt)"'
 
 check "Closed milestones contain only Done or Rejected issues" "$ALL_ITEMS" \
   'select(.content.milestone != null and (.content.milestone.title as $m | '"$CLOSED_MILESTONES"' | index($m)) and (.fieldValueByName.name != "Done" and .fieldValueByName.name != "Rejected"))' \

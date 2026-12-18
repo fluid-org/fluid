@@ -15,6 +15,7 @@ Enforced by `script/check-project-integrity.sh`:
 - Every open issue has a Status.
 - No milestoned issue is Proposed.
 - Every active issue has a milestone.
+- Every Done issue closed since creation of earliest open milestone has milestone
 - In a closed milestone, all issues are Done or Rejected.
 
 ## Milestone closure
