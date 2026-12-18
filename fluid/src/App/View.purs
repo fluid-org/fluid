@@ -16,6 +16,7 @@ import App.View.TableView (TableView(..), arrayDictToArray2, headers)
 import App.View.Text (Text(..))
 import App.View.Util (Filter(..), View, pack)
 import App.View.Util.Axes (AxisLabels(..), AxisTicks(..), LabelFormat(..), TickLabels(..), TickSpacing(..), Ticks(..), orientation)
+import App.View.Util.Colours (Colours(..))
 import App.View.Util.Point (Point(..))
 import App.View.Util.Scale (Scale(..), Scales(..))
 import Data.Array as A
@@ -25,7 +26,7 @@ import Data.Maybe (Maybe(..), fromMaybe, isNothing)
 import Data.List (List)
 import Data.Tuple (fst, snd)
 
-import Types.Defs (cAutoFormat, cAutoTicks, cAxisLabels, cAuto, cAxisTicks, cBarChart, cCount, cDecimals, cDimensions, cEvery, cFixed, cFromZero, cLineChart, cLinePlot, cLink, cMultiView, cPadded, cParagraph, cPoint, cScales, cScatterPlot, cSegment, cStackedBar, cText, cTickLabels, cTicks, f_caption, f_format, f_fragments, f_height, f_label, f_labels, f_legend, f_margin, f_max, f_min, f_n, f_name, f_places, f_plots, f_points, f_scales, f_segments, f_size, f_spacing, f_stackedBars, f_step, f_text, f_tickLabels, f_ticks, f_value, f_views, f_width, f_x, f_y, f_z)
+import Types.Defs (cAutoFormat, cAutoTicks, cAxisLabels, cAuto, cAxisTicks, cBarChart, cCount, cDecimals, cDimensions, cEvery, cFixed, cFromZero, cLineChart, cLinePlot, cLink, cMultiView, cPadded, cParagraph, cPastel1, cPlotColours, cPoint, cScales, cScatterPlot, cSegment, cStackedBar, cText, cTickLabels, cTicks, f_caption, f_colours, f_format, f_fragments, f_height, f_label, f_labels, f_legend, f_margin, f_max, f_min, f_n, f_name, f_places, f_plots, f_points, f_scales, f_segments, f_size, f_spacing, f_stackedBars, f_step, f_text, f_tickLabels, f_ticks, f_value, f_views, f_width, f_x, f_y, f_z)
 import Dict (Dict)
 import Link (Link(..))
 import Literal (Literal(..))
@@ -121,6 +122,7 @@ instance Reflect LineChart where
          , caption: P.unpack' string (attr f_caption v)
          , scales: reflect options (attr f_scales v)
          , ticks: reflect options (attr f_ticks v)
+         , colours: reflect options (attr f_colours v)
          , plots: reflect options (attr f_plots v)
          }
       _ -> typeError u "LineChart"
@@ -187,6 +189,18 @@ instance Reflect Scale where
          | c == cFixed -> Fixed (P.dropα (unpackIntOrNumber (attr f_min v))) (P.dropα (unpackIntOrNumber (attr f_max v)))
          | c == cPadded -> Padded (P.dropα (unpackIntOrNumber (attr f_margin v)))
       _ -> typeError u "Scale"
+
+instance Reflect Colours where
+   reflect options v@(Val _ u) = case u of
+      Obj c _
+         | c == cPastel1 -> Pastel1
+         | c == cPlotColours -> PlotColours (reflect options (attr f_colours v))
+      _ -> typeError u "Colours"
+
+instance Reflect (String × String) where
+   reflect _ (Val _ u) = case u of
+      Tuple [ name, colour ] -> P.dropα (P.unpack' string name) × P.dropα (P.unpack' string colour)
+      _ -> typeError u "pair of strings"
 
 instance Reflect Ticks where
    reflect options v@(Val _ u) = case u of

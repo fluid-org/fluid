@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from fluid.view import BarChart, Dimensions, LineChart, MultiView, LinePlot, Point, Segment, StackedBar, TickLabels, Default, Scales, Auto, FromZero, default_ticks
+from fluid.view import BarChart, Dimensions, LineChart, MultiView, LinePlot, Point, Segment, StackedBar, TickLabels, Default, Scales, Auto, FromZero, default_ticks, default_colours
 from fluid.prelude import fsum, zip
 
 @dataclass
@@ -39,6 +39,7 @@ MultiView([
     caption="Renewables output of USA relative to China",
     scales=Scales(x=Auto(), y=FromZero()),
     ticks=default_ticks,
+    colours=default_colours,
     plots=[
      LinePlot(
        name=energyType,
