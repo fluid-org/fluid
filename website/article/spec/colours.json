@@ -1,0 +1,5 @@
+{
+	"program": "static/src/colours.fld",
+	"fluidSrcPath": ["../src", "../lib"],
+	"linking": false
+}
