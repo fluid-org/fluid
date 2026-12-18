@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<link rel="icon" href="../favicon.ico" />
+		<link rel="stylesheet" href="../fluid/fluid.css" />
+		<script type="module" src="../fluid/fluid.js"></script>
+		<title>Fluid</title>
+	</head>
+	<body>
+		<div id="grid" class="grid-container" style="--text-pane-width: 530px">
+			<div></div>
+			<div></div>
+			<div class="flex-left-align">
+				<h3>1805.02474v1-10</h3>
+			</div>
+			<div class="flex-right-align data-pane" style="max-width: 400px">
+				<div id="fig-input"></div>
+			</div>
+			<div>
+				<input type="checkbox" class="toggle-button" title="Show data pane" />
+			</div>
+			<div class="flex-left-align">
+				<fluid-figure id="fig" graph="../graph/scigen-1805.02474v1-10.json"></fluid-figure>
+			</div>
+		</div>
+	</body>
+</html>

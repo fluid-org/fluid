@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<link rel="icon" href="../favicon.ico" />
+		<link rel="stylesheet" href="../fluid/fluid.css" />
+		<script type="module" src="../fluid/fluid.js"></script>
+		<title>Fluid</title>
+	</head>
+	<body>
+		<div id="grid" class="grid-container">
+			<div></div>
+			<div></div>
+			<div>
+				<h3>Non-renewable energy output</h3>
+			</div>
+			<div id="fig-data-pane" class="flex-right-align data-pane">
+				<div id="fig-input" class="data-pane-column"></div>
+			</div>
+			<div>
+				<input type="checkbox" class="toggle-button" title="Show data pane" />
+			</div>
+			<div class="flex-left-align">
+				<fluid-figure id="fig" graph="../graph/renewables-linked.json"></fluid-figure>
+			</div>
+		</div>
+	</body>
+</html>
