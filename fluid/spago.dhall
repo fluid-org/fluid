@@ -61,6 +61,7 @@ in  { name = ""
       , "unfoldable"
       , "unicode"
       , "unsafe-coerce"
+      , "web-dom"
       , "web-events"
       ]
     , packages = ./packages.dhall

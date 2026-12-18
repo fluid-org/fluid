@@ -107,6 +107,13 @@ export const main = async () => {
       async page => await waitFor(page, "#fig svg:nth-of-type(1)")
    ])
 
+   await testURL("methane.html", [
+      async page => {
+         await waitFor(page, "fluid-figure#fig svg:nth-of-type(1)")
+         await waitFor(page, "#fig-input table")
+      }
+   ])
+
    await testURL("moving-average", [
       async page => await waitFor(page, "#fig .linechart-point")
    ])
