@@ -41,6 +41,21 @@ export const main = async () => {
       }
    ])
 
+   await testURL("link", [
+      async page => {
+         const link = n => `#fig-output .para-text text.link:nth-of-type(${n})`
+         const checkLink = async (n, label, title) => {
+            await checkTextContent(page, link(n), label)
+            await checkAttribute(page, link(n), "title", title)
+         }
+         await checkLink(1, "floats", "[1.5, 2.25, 3.0]")
+         await checkLink(2, "pairs", `[("a", 1), ("b", 2)]`)
+         // Value of 100 integers prints to more than 200 characters, so is cut there
+         const counts = `[${Array.from({ length: 100 }, (_, n) => n).join(", ")}]`
+         await checkLink(3, "a long list", `${counts.slice(0, 200)}…`)
+      }
+   ])
+
    // Convolution: 5×5 output matrix
    const rows = 5, cols = 5
    await testURL("convolution", [

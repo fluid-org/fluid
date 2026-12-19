@@ -1,0 +1,9 @@
+from fluid.view import Link, MultiView
+
+temps: list[float] = [1.5, 2.25, 3.0]
+pairs: list[tuple[str, int]] = [("a", 1), ("b", 2)]
+counts: list[int] = [n for n in range(0, 100)]
+
+MultiView([
+  f"""Values shown in tooltips: {Link(temps, "floats")}, {Link(pairs, "pairs")} and {Link(counts, "a long list")}."""
+])
