@@ -22,8 +22,8 @@ main = defineElement "fluid-figure" \element -> do
    figure <- rootSelect ("#" <> divId)
    -- data pane written in page takes precedence
    noPane <- figure # select ("#" <> inputsId divId) >>= isEmpty
-   when noPane $ void $ figure # create Div [ classes [ "data-pane" ] ]
-      >>= create Div [ "id" ↦ inputsId divId, classes [ "data-pane-column" ] ]
+   when noPane $ void $
+      figure # create Div [ "id" ↦ inputsId divId, classes [ "data-pane", "data-pane-column" ] ]
    void $ figure # create Input
       [ "type" ↦ "checkbox", classes [ "toggle-button" ], "title" ↦ "Show data pane" ]
    void $ figure # create Div [ classes [ "fig-loading" ] ] >>= setText "loading figure(s)"

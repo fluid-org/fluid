@@ -183,9 +183,12 @@ main > fluid-figure {
 main > fluid-figure > .data-pane {
 	grid-column: 1;
 	justify-self: stretch;
-	display: flex;
-	flex-direction: column;
-	align-items: flex-end;
+	align-self: start;
+}
+
+main > fluid-figure > .data-pane-column {
+	padding-right: 0;
+	margin-right: 0.25em;
 }
 
 main > fluid-figure > input.toggle-button {
