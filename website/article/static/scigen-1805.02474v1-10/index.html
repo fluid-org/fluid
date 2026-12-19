@@ -9,21 +9,13 @@
 		<title>Fluid</title>
 	</head>
 	<body>
-		<div id="grid" class="grid-container" style="--text-pane-width: 530px">
-			<div></div>
-			<div></div>
-			<div class="flex-left-align">
-				<h3>1805.02474v1-10</h3>
-			</div>
-			<div class="flex-right-align data-pane" style="max-width: 400px">
-				<div id="fig-input"></div>
-			</div>
-			<div>
-				<input type="checkbox" class="toggle-button" title="Show data pane" />
-			</div>
-			<div class="flex-left-align">
-				<fluid-figure id="fig" graph="../graph/scigen-1805.02474v1-10.json"></fluid-figure>
-			</div>
-		</div>
+		<main style="--text-pane-width: 530px">
+			<h3>1805.02474v1-10</h3>
+			<fluid-figure id="fig" graph="../graph/scigen-1805.02474v1-10.json">
+				<div class="data-pane" style="max-width: 400px">
+					<div id="fig-input"></div>
+				</div>
+			</fluid-figure>
+		</main>
 	</body>
 </html>

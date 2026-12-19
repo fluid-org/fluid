@@ -9,37 +9,29 @@
 		<title>Fluid</title>
 	</head>
 	<body>
-		<div id="grid" class="grid-container" style="--text-pane-width: 400px">
-			<div></div>
-			<div></div>
-			<div class="flex-left-align">
-				<h3>Moving Average</h3>
-				<p>
-					The following chart shows a moving average (or rolling average) plot for methane emissions
-					under projected emissions scenario
-					<a href="https://en.wikipedia.org/wiki/Shared_Socioeconomic_Pathways">SSP5-8.5</a>.
-				</p>
-			</div>
-			<div class="flex-right-align data-pane" style="max-width: 300px">
-				<p>
-					Every <code>year</code> value is used in both the original curve and its moving average.
-				</p>
+		<main style="--text-pane-width: 400px">
+			<h3>Moving Average</h3>
+			<p>
+				The following chart shows a moving average (or rolling average) plot for methane emissions
+				under projected emissions scenario
+				<a href="https://en.wikipedia.org/wiki/Shared_Socioeconomic_Pathways">SSP5-8.5</a>.
+			</p>
+			<fluid-figure id="fig" graph="../graph/moving-average.json">
+				<div class="data-pane" style="max-width: 300px">
+					<p>
+						Every <code>year</code> value is used in both the original curve and its moving average.
+					</p>
 
-				<div id="fig-input"></div>
+					<div id="fig-input"></div>
 
-				<p>
-					With <code>emissions</code>, each value contributes to
-					<span class="highlight">one</span> point in the original curve but
-					<span class="highlight">three</span>
-					in the moving average.
-				</p>
-			</div>
-			<div>
-				<input type="checkbox" class="toggle-button" title="Show data pane" />
-			</div>
-			<div class="flex-left-align">
-				<fluid-figure id="fig" graph="../graph/moving-average.json"></fluid-figure>
-			</div>
-		</div>
+					<p>
+						With <code>emissions</code>, each value contributes to
+						<span class="highlight">one</span> point in the original curve but
+						<span class="highlight">three</span>
+						in the moving average.
+					</p>
+				</div>
+			</fluid-figure>
+		</main>
 	</body>
 </html>

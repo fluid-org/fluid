@@ -76,7 +76,7 @@ export const main = async () => {
          await waitFor(page, point)
          await checkCount(page, point, 10)
          await checkAttribute(page, point, "r", "2.0")
-         await waitFor(page, "#fig .title-text")
+         await waitFor(page, "#fig-output .title-text")
       },
       async page => {
          await waitFor(page, "svg")

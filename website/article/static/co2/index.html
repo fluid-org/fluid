@@ -9,24 +9,10 @@
 		<title>Fluid</title>
 	</head>
 	<body>
-		<div id="grid" class="grid-container">
-			<div></div>
-			<div></div>
-			<div class="flex-left-align">
-				<h3>CO2 concentration</h3>
-				<p>
-					Illustrative CO2 concentration with the y scale set to Auto, FromZero, Fixed and Padded.
-				</p>
-			</div>
-			<div id="fig-data-pane" class="flex-right-align data-pane">
-				<div id="fig-input" class="data-pane-column"></div>
-			</div>
-			<div>
-				<input type="checkbox" class="toggle-button" title="Show data pane" />
-			</div>
-			<div class="flex-left-align">
-				<fluid-figure id="fig" graph="../graph/co2.json"></fluid-figure>
-			</div>
-		</div>
+		<main>
+			<h3>CO2 concentration</h3>
+			<p>Illustrative CO2 concentration with the y scale set to Auto, FromZero, Fixed and Padded.</p>
+			<fluid-figure id="fig" graph="../graph/co2.json"></fluid-figure>
+		</main>
 	</body>
 </html>
