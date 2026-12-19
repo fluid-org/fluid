@@ -9,12 +9,9 @@ import Trace as Tr
 --the TraceRef in Rule accomodates expansion
 data TraceTerm v = Hole Tr.TraceRef | Rule Tr.TraceRef (Tr.Trace v (TraceTerm v))
 
-type PremiseAddr = List Int
-
--- type TraceView v =
---    { term :: TraceTerm v
---    , detached :: Map PremiseAddr (TraceTerm v)
---    }
+reference :: forall v. TraceTerm v -> Tr.TraceRef
+reference (Hole ref) = ref
+reference (Rule ref _) = ref
 
 traceToTerm :: forall v. Tr.TraceRef -> Tr.Trace v Tr.TraceRef -> TraceTerm v
 traceToTerm ref tr = Rule ref (Hole <$> tr)

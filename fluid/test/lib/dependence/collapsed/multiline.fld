@@ -1,0 +1,9 @@
+def inner(x: int) -> int:
+    z: int = x + 1
+    return @doc("product") (z * 2)
+
+def outer(x: int) -> int:
+    y: int = @doc("intermediate") inner(x)
+    return y + 1
+
+outer(3)

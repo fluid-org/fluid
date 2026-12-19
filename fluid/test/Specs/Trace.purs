@@ -9,7 +9,7 @@ import Data.List (List(..), (:))
 import Data.List as List
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
-import Data.String (joinWith)
+import Data.String (Pattern(..), contains, joinWith)
 import Data.Set as Set
 import Dict as Dict
 import Eval (Eval, documentedAs, eval, evalProgram, visible)
@@ -21,11 +21,11 @@ import Module (prepConfig, throwParseFailure)
 import Path (Position, Step(..), Vertex(..))
 import Pretty (prettyP)
 import Pretty.Trace.Tree (renderTrace)
-import Pretty.Trace.Collapsed (renderCollapsed, renderCollapsedWithBindings, renderExplanation, renderExplanationTree)
+import Pretty.Trace.Collapsed (renderCollapsed, renderExplanationTree)
 import Test.Util (TestSuite, checkPretty, fluidSrcPaths)
 import Trace as Tr
 import Trace.Term (TraceTerm(..), holes, traceToTerm)
-import Trace.Explain (calleeContainsVisible, containsVisible, contractHidden, explainAt, explanationState, isExplanationRoot, isPremiseBoundary, isVisibleRoot, resolveReusesUntil)
+import Trace.Explain (ExplanationState, containsVisible, contractHidden, explainAt, explanationState, isExplanationRoot, isPremiseBoundary, isVisibleRoot, resolveReusesUntil)
 import Types as T
 import Util (check, (×))
 import Val (class MonadProgram, Val, moduleStore, valAt)
@@ -197,7 +197,16 @@ traceTests =
         ev <- evaluate
            "def sq(z: int) -> int:\n   return @doc(\"square\") (z * z)\nsq(1 + 2)\n"
            "9"
-        let term = contractHidden ev.g (explanationState ev.g (Map.keys ev.g.docs)) (Hole (Tr.ValueRef (ev.out × Nil)))
+        let
+           state = explanationState ev.g (Map.keys ev.g.docs)
+           ref = Tr.ValueRef (ev.out × Nil)
+           term = contractHidden ev.g state (Hole ref)
+        case traceAt ev ref of
+           Just (Tr.ExprTrace (Tr.App (Tr.Closure _ _ bodyRef))) ->
+              check (containsVisible state bodyRef) "Statement root did not retain descendant visibility"
+           _ -> failTrace ev "Expected closure application"
+        check (Map.size state.containsVisible == ev.g.size)
+           "A visible ancestor prevented descendants from receiving cache entries"
         case term of
            Rule _
               ( Tr.ExprTrace
@@ -315,8 +324,8 @@ traceTests =
         let
            state = explanationState ev.g (Map.keys ev.g.docs)
            selected = ev.out × (Element 1 : Nil)
-        checkPretty "·{[3, 7]}[i{1}] ⇓ 7"
-           (renderExplanation ev.g state selected (explainAt ev.g state selected))
+        checkPretty "·[i{1}] ⇓ 7\n└─ xs  [3, 7] ⇓ [3, 7]"
+           (renderAt ev state selected)
    , "trace/automatic visible alias boundary" × do
         ev <- evaluate "x: int = @doc(\"x\") (3 + 4)\nx * 2\n" "14"
         let term = contractHidden ev.g (explanationState ev.g (Map.keys ev.g.docs)) (Hole (Tr.ValueRef (ev.out × Nil)))
@@ -361,29 +370,19 @@ traceTests =
         check (containsVisible state (Tr.ValueRef (ev.out × Nil)))
            "Application did not record its visible argument descendant"
         case traceAt ev (Tr.ValueRef (ev.out × Nil)) of
-           Just (Tr.ExprTrace (Tr.App app@(Tr.Closure _ _ _))) ->
-              check (not (calleeContainsVisible state app))
+           Just (Tr.ExprTrace (Tr.App (Tr.Closure _ _ bodyRef))) ->
+              check (not (containsVisible state bodyRef))
                  "A visible argument outside the callee forced its body to be retained"
            _ -> failTrace ev "Expected closure application"
         check (Map.size state.containsVisible == ev.g.size)
            "Visibility cache did not cover every allocated vertex"
-   , "trace/explanation state finds visible value inside callee" × do
-        ev <- evaluate "def sq(z: int) -> int:\n   return @doc(\"product\") (z * z)\nsq(3)\n" "9"
-        let state = explanationState ev.g (Map.keys ev.g.docs)
-        case traceAt ev (Tr.ValueRef (ev.out × Nil)) of
-           Just (Tr.ExprTrace (Tr.App app@(Tr.Closure _ _ bodyRef))) -> do
-              check (calleeContainsVisible state app) "Callee lost its visible internal product"
-              check (containsVisible state bodyRef) "Statement root did not retain descendant visibility"
-           _ -> failTrace ev "Expected closure application"
-        check (Map.size state.containsVisible == ev.g.size)
-           "A visible ancestor prevented descendants from receiving cache entries"
    , "trace/visible relu condition retains callee" × do
         source <- loadFile fluidSrcPaths (File "dependence/collapsed/relu_condition.fld")
         ev <- evaluate source "0"
         let state = explanationState ev.g (visible ev)
         case traceAt ev (Tr.ValueRef (ev.out × Nil)) of
-           Just (Tr.ExprTrace (Tr.App app@(Tr.Closure _ _ _))) ->
-              check (calleeContainsVisible state app) "Visible condition did not retain the relu body"
+           Just (Tr.ExprTrace (Tr.App (Tr.Closure _ _ bodyRef))) ->
+              check (containsVisible state bodyRef) "Visible condition did not retain the relu body"
            _ -> failTrace ev "Expected relu closure application"
         case explainAt ev.g state (ev.out × Nil) of
            Rule _ (Tr.ExprTrace (Tr.App (Tr.Closure _ _ body))) -> case body of
@@ -392,6 +391,10 @@ traceTests =
                  check (documented ev condition) "The relu condition did not become a visible hole"
               _ -> failTrace ev "Expected retained conditional with a hole for its visible condition"
            _ -> failTrace ev "Expected relu application at explanation root"
+        check
+           (renderAt ev state (ev.out × Nil) ==
+              "relu (·₁ - ·₂) ▽\n  if ·₃:\n    return 0\n  else: … [not taken]\n⇓ 0\n├─ ₁ a  1 ⇓ 1\n├─ ₂ b  2 ⇓ 2\n└─ ₃ negative  x{-1} < 0 ⇓ True")
+           "Expected an indented taken body and numbered references for both inputs and the condition"
    , "trace/untaken multiline source stays compressed" × do
         ev <- evaluate "def example(x: int) -> int:\n   if @doc(\"negative\") (x < 0):\n      return 0\n   else:\n      a: int = x + 1\n      b: int = a * 2\n      if b > 10:\n         return b\n      else:\n         return b + 1\nexample(-1)\n" "0"
         let state = explanationState ev.g (visible ev)
@@ -427,8 +430,8 @@ traceTests =
         let state = explanationState ev.g (visible ev)
         check (Array.null (documentedAs ev.g "untaken")) "Untaken documentation created a visible vertex"
         case traceAt ev (Tr.ValueRef (ev.out × Nil)) of
-           Just (Tr.ExprTrace (Tr.App app)) ->
-              check (not (calleeContainsVisible state app)) "Retained source incorrectly retained the callee"
+           Just (Tr.ExprTrace (Tr.App (Tr.Closure _ _ bodyRef))) ->
+              check (not (containsVisible state bodyRef)) "Retained source incorrectly retained the callee"
            _ -> failTrace ev "Expected hidden application"
         checkPretty "hidden 1 ▷" (renderCollapsed state (explainAt ev.g state (ev.out × Nil)))
    , "trace/explanation state rebuilds for matrix entry visibility" × do
@@ -466,7 +469,7 @@ traceTests =
         checkPretty "[sq(x) for x in range(0, 3)] ▷"
            (renderCollapsed hidden (explainAt ev.g hidden (ev.out × Nil)))
         checkPretty "sq x{2} ▷ ⇓ 4"
-           (renderExplanation ev.g hidden selected (explainAt ev.g hidden selected))
+           (renderAt ev hidden selected)
         check (Set.isEmpty hidden.visible) "Transient element selection changed visibility"
    , "trace/collapsed list comprehension retains visible iteration" × do
         ev <- evaluate "[x * x for x in range(0, 3)]\n" "[0, 1, 4]"
@@ -492,7 +495,7 @@ traceTests =
         checkPretty "{key: len(key) for key in [\"a\", \"bb\"]} ▷"
            (renderCollapsed hidden (explainAt ev.g hidden (ev.out × Nil)))
         checkPretty "len key{\"bb\"} ⇓ 2"
-           (renderExplanation ev.g hidden selected (explainAt ev.g hidden selected))
+           (renderAt ev hidden selected)
         checkPretty "{key: len(key) for key in [\"a\", \"bb\"]} ▽ generator [\"a\", \"bb\"] [▷, ▽key: ·]"
            (renderCollapsed revealed (explainAt ev.g revealed (ev.out × Nil)))
    , "trace/collapsed convolution documented intermediate" × do
@@ -512,8 +515,6 @@ traceTests =
                  (renderCollapsed state (explainAt ev.g state whole))
               checkPretty "(lookup (m_ + i_ - half_i, n_ + j_ - half_j, image) ▷) × kernel[i_, j_]"
                  (renderCollapsed state (explainAt ev.g state entry))
-              checkPretty "interMatrix (m_, n_) ▷"
-                 (renderCollapsed state (explainAt ev.g state whole))
               checkPretty "interMatrix (m_, n_) ▽ return [| ▷, ▷, ▷, ▷, ▽·, ▷, ▷, ▷, ▷ |]"
                  (renderCollapsed revealed (explainAt ev.g revealed whole))
            Nothing -> failTrace ev "Expected the documented intermediate for output cell (2, 2)"
@@ -525,54 +526,34 @@ traceTests =
            (renderCollapsed state (explainAt ev.g state selected))
    , "trace/inline bindings retain captured values" × do
         ev <- evaluate "from typing import Callable\ndef make(x: int) -> Callable[[int], int]:\n   return lambda y: x * y\nfirst: Callable[[int], int] = make(2)\nsecond: Callable[[int], int] = make(5)\nfirst(3)\n" "6"
-        checkBodyBindings ev (Tr.ValueRef (ev.out × Nil)) "x{2} × y{3}"
+        checkBodyBindings ev (Tr.ValueRef (ev.out × Nil)) "x{2} × y{3} ⇓ 6"
    , "trace/inline bindings distinguish repeated calls" × do
         ev <- evaluate "def sq(x: int) -> int:\n   return x * x\n(sq(2), sq(5))\n" "(4, 25)"
         case traceAt ev (Tr.ValueRef (ev.out × Nil)) of
            Just (Tr.ExprTrace (Tr.TupleLiteral (first : second : Nil))) -> do
-              checkBodyBindings ev first "x{2} × x{2}"
-              checkBodyBindings ev second "x{5} × x{5}"
+              checkBodyBindings ev first "x{2} × x{2} ⇓ 4"
+              checkBodyBindings ev second "x{5} × x{5} ⇓ 25"
            _ -> failTrace ev "Expected two recorded applications"
    , "trace/inline bindings distinguish comprehension iterations" × do
         ev <- evaluate "xs: list[int] = [x * x for x in range(0, 4)]\nxs\n" "[0, 1, 4, 9]"
         let state = explanationState ev.g Set.empty
-        checkPretty "x{1} × x{1}"
-           (renderCollapsedWithBindings ev.g state (explainAt ev.g state (ev.out × (Element 1 : Nil))))
-        checkPretty "x{3} × x{3}"
-           (renderCollapsedWithBindings ev.g state (explainAt ev.g state (ev.out × (Element 3 : Nil))))
+        checkPretty "x{1} × x{1} ⇓ 1" (renderAt ev state (ev.out × (Element 1 : Nil)))
+        checkPretty "x{3} × x{3} ⇓ 9" (renderAt ev state (ev.out × (Element 3 : Nil)))
    , "trace/inline bindings respect parameter scope" × do
         ev <- evaluate "x: int = 99\ndef sq(x: int) -> int:\n   return x * x\nsq(2)\n" "4"
-        let state = explanationState ev.g Set.empty
-        case traceAt ev (Tr.ValueRef (ev.out × Nil)) of
-           Just (Tr.ExprTrace (Tr.App (Tr.Closure _ _ bodyRef))) -> do
-              returned <- returnBody ev bodyRef
-              checkPretty "x{2} × x{2}"
-                 (renderCollapsedWithBindings ev.g state (contractHidden ev.g state (Hole returned)))
-           _ -> failTrace ev "Expected closure application"
-   , "trace/inline bindings annotate visible references" × do
-        ev <- evaluate (square <> "sq(@doc(\"argument\") 3)\n") "9"
-        let state = explanationState ev.g (Map.keys ev.g.docs)
-        checkPretty "sq ·{3} ▷"
-           (renderCollapsedWithBindings ev.g state (explainAt ev.g state (ev.out × Nil)))
+        checkBodyBindings ev (Tr.ValueRef (ev.out × Nil)) "x{2} × x{2} ⇓ 4"
    , "trace/inline bindings bound container previews" × do
         ev <- evaluate "xs: list[int] = [1, 2, 3, 4, 5]\nlen(xs)\n" "5"
         let state = explanationState ev.g Set.empty
-        checkPretty "len xs{[1, 2, 3, …] (5 items)}"
-           (renderCollapsedWithBindings ev.g state (explainAt ev.g state (ev.out × Nil)))
+        checkPretty "len xs{[1, 2, 3, …] (5 items)} ⇓ 5" (renderAt ev state (ev.out × Nil))
    , "trace/explanation node displays selected result" × do
         ev <- evaluate "xs: list[int] = [2, 5]\nxs\n" "[2, 5]"
         let state = explanationState ev.g Set.empty
         let selected = ev.out × (Element 1 : Nil)
-        checkPretty "5 ⇓ 5"
-           (renderExplanation ev.g state selected (explainAt ev.g state selected))
-        -- The same renderer handles an expanded hole independently of its parent.
+        checkPretty "5 ⇓ 5" (renderAt ev state selected)
+        -- A hole without a child explanation keeps its value preview.
         checkPretty "·{[2, 5]} ⇓ [2, 5]"
-           (renderExplanation ev.g state (ev.out × Nil) (Hole (Tr.ValueRef (ev.out × Nil))))
-   , "trace/explanation node displays call result" × do
-        ev <- evaluate (square <> "sq(3)\n") "9"
-        let state = explanationState ev.g Set.empty
-        checkPretty "sq 3 ▷ ⇓ 9"
-           (renderExplanation ev.g state (ev.out × Nil) (explainAt ev.g state (ev.out × Nil)))
+           (renderExplanationTree ev.g state (ev.out × Nil) (Hole (Tr.ValueRef (ev.out × Nil))))
    , "trace/explanation tree follows rendered holes" × do
         program <- loadFile fluidSrcPaths (File "dependence/collapsed/sq_sum_argument.fld")
         ev <- evaluate program "9"
@@ -580,24 +561,68 @@ traceTests =
         let selected = ev.out × Nil
         check
            (renderExplanationTree ev.g state selected (explainAt ev.g state selected) ==
-              "sq · ▷ ⇓ 9\n└─ sum  · + · ⇓ 3\n   ├─ a  1 ⇓ 1\n   └─ b  2 ⇓ 2")
+              "sq · ▷ ⇓ 9\n└─ sum  ·₁ + ·₂ ⇓ 3\n   ├─ ₁ a  1 ⇓ 1\n   └─ ₂ b  2 ⇓ 2")
            "Expected the documented sum and both inputs under the suppressed call"
    , "trace/explanation tree marks repeated references" × do
-        ev <- evaluate "a: int = @doc(\"a\") 2\na + a\n" "4"
+        ev <- evaluate "a: int = @doc(\"a\") 2\nb: int = @doc(\"b\") (a + a)\na + b\n" "6"
         let state = explanationState ev.g (visible ev)
         let selected = ev.out × Nil
         check
            (renderExplanationTree ev.g state selected (explainAt ev.g state selected) ==
-              "· + · ⇓ 4\n├─ a  2 ⇓ 2\n└─ ↩ a ⇓ 2")
-           "Expected both holes in order and one full explanation of the shared input"
+              "·₁ + ·₂ ⇓ 6\n├─ ₁ a  2 ⇓ 2\n└─ ₂ b  ·₁ + ·₂ ⇓ 4\n   ├─ ₁ ↩ a ⇓ 2\n   └─ ₂ ↩ ₁")
+           "Expected one child per hole and a short reference to the first occurrence under the same parent"
+        case documentedAs ev.g "b" of
+           [ b ] -> check
+              (renderAt ev state (b × Nil) == "·₁ + ·₂ ⇓ 4\n├─ ₁ a  2 ⇓ 2\n└─ ₂ ↩ ₁")
+              "Expected the sibling reference to omit the repeated value"
+           _ -> failTrace ev "Expected one documented b"
+   , "trace/explanation tree lays out nested multi-statement callees" × do
+        program <- loadFile fluidSrcPaths (File "dependence/collapsed/multiline.fld")
+        ev <- evaluate program "9"
+        let state = explanationState ev.g (visible ev)
+        let selected = ev.out × Nil
+        check
+           (renderExplanationTree ev.g state selected (explainAt ev.g state selected) ==
+              joinWith "\n"
+                 [ "outer 3 ▽"
+                 , "  y = ·₁"
+                 , "  return ·₂ + 1"
+                 , "⇓ 9"
+                 , "├─ ₁ intermediate"
+                 , "│  inner x{3} ▽"
+                 , "│    z = x{3} + 1"
+                 , "│    return ·"
+                 , "│  ⇓ 8"
+                 , "│  └─ product  z{4} × 2 ⇓ 8"
+                 , "└─ ₂ ↩ ₁"
+                 ])
+           "Expected multiline child explanations to start below their doc label"
+   , "trace/explanation tree puts long matrix cells on separate lines" × do
+        ev <- evaluate "long_binding_for_visible_cells: int = 2\n[| (@doc(\"col\") j) + long_binding_for_visible_cells + i for (i, j) in (1, 3) |]\n"
+           "2, 3, 4"
+        let state = explanationState ev.g (visible ev)
+        let selected = ev.out × Nil
+        let rendered = renderExplanationTree ev.g state selected (explainAt ev.g state selected)
+        check
+           (contains (Pattern (joinWith "\n"
+              [ "[|"
+              , "  ▽·₁ + long_binding_for_visible_cells{2} + i{0},"
+              , "  ▽·₂ + long_binding_for_visible_cells{2} + i{0},"
+              , "  ▽·₃ + long_binding_for_visible_cells{2} + i{0}"
+              , "|]"
+              , "⇓ <matrix 1x3>"
+              ])) rendered)
+           "Expected each long matrix cell on a separate line"
    , "trace/inline bindings quote string values" × do
         ev <- evaluate "s: str = \"a{b}\"\nlen(s)\n" "4"
         let state = explanationState ev.g Set.empty
-        checkPretty "len s{\"a{b}\"}"
-           (renderCollapsedWithBindings ev.g state (explainAt ev.g state (ev.out × Nil)))
+        checkPretty "len s{\"a{b}\"} ⇓ 4" (renderAt ev state (ev.out × Nil))
    ]
    where
    square = "def sq(z: int) -> int:\n   return z * z\n"
+
+   renderAt :: Eval -> ExplanationState -> Position -> String
+   renderAt ev state selected = renderExplanationTree ev.g state selected (explainAt ev.g state selected)
 
    -- Resolve without visibility to exercise the existing producer policy.
    producerAt :: Eval -> Position -> Position
@@ -614,9 +639,12 @@ traceTests =
    checkBodyBindings ev ref expected = case traceAt ev ref of
       Just (Tr.ExprTrace (Tr.App (Tr.Closure _ _ bodyRef))) -> do
          returned <- returnBody ev bodyRef
-         let state = explanationState ev.g Set.empty
-         checkPretty expected
-            (renderCollapsedWithBindings ev.g state (contractHidden ev.g state (Hole returned)))
+         case returned of
+            Tr.ValueRef selected -> do
+               let state = explanationState ev.g Set.empty
+               checkPretty expected
+                  (renderExplanationTree ev.g state selected (contractHidden ev.g state (Hole returned)))
+            _ -> failTrace ev "Expected a returned value reference"
       _ -> failTrace ev "Expected closure application"
 
    -- Same image and first kernel as linked_outputs/convolution.fld. Document

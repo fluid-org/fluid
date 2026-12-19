@@ -5,7 +5,6 @@ import Prelude hiding (absurd, compare)
 import App.Util (SelStates, SelectionType(..), Selector, SetSel, getPersistent, unselected)
 import App.Util.Selector (ObjArg, objArg)
 import Data.Array as A
-import Data.Either (Either(..), either)
 import Data.Foldable (any, minimum)
 import Data.Map as Map
 import Data.Set (Set)
@@ -135,19 +134,28 @@ testDep file query = do
    run { e, inputs, classes } = do
       { depGraph } <- moduleStore
       eval <- benchmark "Dep" \_ -> evalProgram inputs classes e
-      graph <- benchmark "Visible" \_ -> pure (visibleGraph eval)
-      result × expect <- benchmark "Query" \_ -> case query of
-         Bwd vertex δv expect' -> pure (Left (bwd graph (selection depGraph eval vertex δv)) × expect')
-         Fwd vertex δv expect' -> pure (Left (fwd graph (selection depGraph eval vertex δv)) × expect')
+      let
+         queryGraph runQuery = do
+            graph <- benchmark "Visible" \_ -> pure (visibleGraph eval)
+            result <- benchmark "Query" \_ -> pure (runQuery graph)
+            recordVisibleGraphSize graph
+            pure (showDeps eval result)
+      actual × expect <- case query of
+         Bwd vertex δv expect' -> (_ × expect') <$> queryGraph (\graph -> bwd graph (selection depGraph eval vertex δv))
+         Fwd vertex δv expect' -> (_ × expect') <$> queryGraph (\graph -> fwd graph (selection depGraph eval vertex δv))
          Collapsed vertex path expect' -> do
-            let p = vertexOf depGraph eval vertex
-            check (any (fst >>> (_ == path)) (positions (paths (valAt eval.g p))))
-               ("Collapsed query has no value at path " <> show path)
-            let state = explanationState eval.g (visible eval)
-            pure (Right (renderCollapsed state (explainAt eval.g state (p × path))) × expect')
+            when timing.benchmark do
+               graph <- benchmark "Visible" \_ -> pure (visibleGraph eval)
+               recordVisibleGraphSize graph
+            result <- benchmark "Query" \_ -> do
+               let p = vertexOf depGraph eval vertex
+               check (any (fst >>> (_ == path)) (positions (paths (valAt eval.g p))))
+                  ("Collapsed query has no value at path " <> show path)
+               let state = explanationState eval.g (visible eval)
+               pure (renderCollapsed state (explainAt eval.g state (p × path)))
+            pure (result × expect')
       recordDepGraphSize eval.g
-      recordVisibleGraphSize graph
-      withMsg "expect" $ checkPretty expect (either (showDeps eval) identity result)
+      withMsg "expect" $ checkPretty expect actual
 
 -- Persistent selection made by δv on the output.
 selectOn :: forall a. (ObjArg -> Selector Val) -> ObjArg -> Val a -> Val 𝔹

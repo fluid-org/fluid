@@ -7,14 +7,14 @@ import Data.Foldable (or)
 import Data.List (List(..))
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.Traversable (traverse)
 import DepGraph (DepGraph, Restructuring(..), restructuringAtPath, traceAt)
 import Path (Position, Vertex)
 import Trace as Tr
-import Trace.Term (TraceTerm(..), traceToTerm)
+import Trace.Term (TraceTerm(..), reference, traceToTerm)
 import Util ((×))
 import Util.Map (get)
 
@@ -69,11 +69,6 @@ containsVisible state = case _ of
     Tr.ValueRef _ -> false
     Tr.StmtRef a -> fromMaybe false (Map.lookup a state.containsVisible)
 
-calleeContainsVisible :: ExplanationState -> Tr.AppTrace Tr.TraceRef -> Boolean
-calleeContainsVisible state = case _ of
-    Tr.Closure _ _ bodyRef -> containsVisible state bodyRef
-    _ -> false
-
 --follow reuses until the caller's stopping condition, NoReuse or Tupling
 resolveReusesUntil
    :: forall f s
@@ -90,18 +85,23 @@ resolveReusesUntil g stop position@(a × path)
             NoReuse _ -> position
             Tupling _ _ -> position
 
+isProducerBoundary :: forall v a. Tr.Trace v a -> Boolean
+isProducerBoundary = case _ of
+    Tr.ExprTrace (Tr.App _) -> true
+    Tr.ExprTrace (Tr.ListComp _ _ _) -> true
+    Tr.ExprTrace (Tr.DictComp _ _ _ _) -> true
+    Tr.ExprTrace (Tr.CondTrue _ _ _) -> true
+    Tr.ExprTrace (Tr.CondFalse _ _ _) -> true
+    Tr.AppTrace _ -> true
+    _ -> false
+
 --initial inspection preserves lookup operations as well as producer boundaries
 isExplanationRoot :: forall f s. DepGraph f s -> Position -> Boolean
 isExplanationRoot g (a × Nil) = case Map.lookup a g.traces of
-    Just (Tr.ExprTrace (Tr.App _)) -> true
-    Just (Tr.ExprTrace (Tr.ListComp _ _ _)) -> true
-    Just (Tr.ExprTrace (Tr.DictComp _ _ _ _)) -> true
-    Just (Tr.ExprTrace (Tr.CondTrue _ _ _)) -> true
-    Just (Tr.ExprTrace (Tr.CondFalse _ _ _)) -> true
     Just (Tr.ExprTrace (Tr.Subscript _ _)) -> true
     Just (Tr.ExprTrace (Tr.Attribute _ _)) -> true
-    Just (Tr.AppTrace _) -> true
-    _ -> false
+    Just trace -> isProducerBoundary trace
+    Nothing -> false
 isExplanationRoot _ _ = false
 
 --premise resolution searches through lookups for visible values
@@ -119,14 +119,7 @@ isPremiseBoundary
    -> Position
    -> Boolean
 isPremiseBoundary g visible (a × Nil) =
-    Set.member a visible || case Map.lookup a g.traces of
-        Just (Tr.ExprTrace (Tr.App _)) -> true
-        Just (Tr.ExprTrace (Tr.ListComp _ _ _)) -> true
-        Just (Tr.ExprTrace (Tr.DictComp _ _ _ _)) -> true
-        Just (Tr.ExprTrace (Tr.CondTrue _ _ _)) -> true
-        Just (Tr.ExprTrace (Tr.CondFalse _ _ _)) -> true
-        Just (Tr.AppTrace _) -> true
-        _ -> false
+    Set.member a visible || maybe false isProducerBoundary (Map.lookup a g.traces)
 isPremiseBoundary _ _ _ = false
 
 isVisibleRoot :: Set Vertex -> Position -> Boolean
@@ -155,16 +148,10 @@ contractHidden g state = assemble
 
     premise term =
         let 
-            original = case term of
-                Hole ref -> ref
-                Rule ref _ -> ref
-
+            original = reference term
             resolved = case original of
                 Tr.ValueRef position ->
-                    Tr.ValueRef
-                        (resolveReusesUntil g
-                            (isPremiseBoundary g state.visible)
-                            position)
+                    Tr.ValueRef (resolveReusesUntil g (isPremiseBoundary g state.visible) position)
                 Tr.StmtRef _ -> original
 
             visible = case resolved of
