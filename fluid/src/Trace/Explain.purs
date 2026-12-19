@@ -3,6 +3,7 @@ module Trace.Explain where
 import Prelude
 import Control.Monad.Rec.Class (Step(..), tailRecM)
 import Control.Monad.State (State, execState, gets, modify_)
+import Data.Either (Either(..))
 import Data.Foldable (or)
 import Data.List (List(..))
 import Data.Map (Map)
@@ -15,7 +16,7 @@ import DepGraph (DepGraph, Restructuring(..), restructuringAtPath, traceAt)
 import Path (Position, Vertex)
 import Trace as Tr
 import Trace.Term (TraceTerm(..), reference, traceToTerm)
-import Util ((×))
+import Util (MayFail, (×))
 import Util.Map (get)
 
 type ExplanationState =
@@ -166,3 +167,18 @@ explainAt g state selected =
     let root = resolveReusesUntil g (isExplanationRoot g) selected
     in contractHidden g state (Hole (Tr.ValueRef root))
 
+
+expandVertex :: forall f s. DepGraph f s -> ExplanationState -> Vertex -> MayFail ExplanationState
+expandVertex = setVertexVisibility true
+
+contractVertex :: forall f s. DepGraph f s -> ExplanationState -> Vertex -> MayFail ExplanationState
+contractVertex = setVertexVisibility false
+
+setVertexVisibility :: forall f s. Boolean -> DepGraph f s -> ExplanationState -> Vertex -> MayFail ExplanationState
+setVertexVisibility makeVisible g state a = case Map.member a g.vals, Map.member a g.traces of
+    false, false -> Left ("No vertex #" <> show a)
+    false, true -> Left ("Vertex #" <> show a <> " has no value")
+    true, false -> Left ("Vertex #" <> show a <> " has no trace")
+    true, true ->
+        if Set.member a state.visible == makeVisible then Right state
+        else Right (explanationState g ((if makeVisible then Set.insert else Set.delete) a state.visible))
