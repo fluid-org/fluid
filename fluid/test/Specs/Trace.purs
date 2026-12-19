@@ -21,7 +21,9 @@ import Module (prepConfig, throwParseFailure)
 import Path (Position, Step(..), Vertex(..))
 import Pretty (prettyP)
 import Pretty.Trace.Tree (renderTrace)
-import Pretty.Trace.Collapsed (renderCollapsed, renderExplanationTree)
+import Pretty.Trace.Collapsed (renderCollapsed, renderExplanationTree, renderExplanationTreeWith)
+import Pretty.Trace.Doc (ReferenceStyle(..))
+import Pretty.Trace.Doc as Doc
 import Test.Util (TestSuite, checkPretty, fluidSrcPaths)
 import Trace as Tr
 import Trace.Term (TraceTerm(..), holes, traceToTerm)
@@ -570,6 +572,18 @@ traceTests =
         case documentedAs ev.g "a" × documentedAs ev.g "b" of
            [ a ] × [ b ] -> do
               let id = "#" <> show a
+              case traceAt ev (Tr.ValueRef (b × Nil)) of
+                 Just (Tr.ExprTrace (Tr.DocExpr (Tr.ValueRef (sum × Nil)))) -> check
+                    (renderExplanationTreeWith PlainRefs ev.g state selected (explainAt ev.g state selected) ==
+                       joinWith "\n"
+                          [ "[#" <> show ev.out <> "] ·₁ + ·₂ ⇓ 6"
+                          , "├─ ₁ [" <> id <> "] a  2 ⇓ 2"
+                          , "└─ ₂ [#" <> show b <> "] b  ⟦·₁ + ·₂⟧#" <> show sum <> " ⇓ 4"
+                          , "   ├─ ₁ ↩ " <> id
+                          , "   └─ ₂ ↩ " <> id
+                          ])
+                    "Expected full references on the root, premises, inline sum and back-references"
+                 _ -> failTrace ev "Expected a trace for the documented sum"
               check
                  (renderAt ev state selected == joinWith "\n"
                     [ "·₁ + ·₂ ⇓ 6"
@@ -606,6 +620,17 @@ traceTests =
                  ])
               "Expected multiline child explanations to start below their doc label"
            _ -> failTrace ev "Expected one documented intermediate"
+   , "trace/matrix layout keeps rows and wraps to available width" × do
+        let
+           matrix = Doc.Matrix (map (map Doc.text) [ [ "aa", "b", "ccc" ], [ "d", "ee", "f" ] ])
+           render columns = Doc.render ReusedRefs columns identity matrix
+        check (render 40 == "[| aa, b, ccc, d, ee, f |]") "Expected the compact matrix to fit on one line"
+        check (render 16 == "[|\n  aa, b,  ccc,\n  d,  ee, f\n|]") "Expected aligned columns and one line per row"
+        check (render 10 == "[|\n  aa, b,\n  ccc,\n  d,  ee,\n  f\n|]") "Expected cells to wrap within each row"
+        check
+           (Doc.render ReusedRefs 20 identity (Doc.Matrix [ [ Doc.text "a", Doc.text "b\nc", Doc.text "d" ] ]) ==
+              "[|\n  a,\n  b\n  c,\n  d\n|]")
+           "Expected a multiline cell to occupy its own block"
    , "trace/explanation tree puts long matrix cells on separate lines" × do
         ev <- evaluate "long_binding_for_visible_cells: int = 2\n[| (@doc(\"col\") j) + long_binding_for_visible_cells + i for (i, j) in (1, 3) |]\n"
            "2, 3, 4"
@@ -622,6 +647,22 @@ traceTests =
               , "⇓ <matrix 1x3>"
               ])) rendered)
            "Expected each long matrix cell on a separate line"
+   , "trace/reference brackets preserve precedence grouping" × do
+        ev <- evaluate "((1 + 2) * 3, (4, 5))\n" "(9, (4, 5))"
+        let
+           state = explanationState ev.g Set.empty
+           selected = ev.out × Nil
+           term = explainAt ev.g state selected
+           annotated = renderExplanationTreeWith PlainRefs ev.g state selected term
+           coloured = renderExplanationTreeWith ColouredRefs ev.g state selected term
+        check (contains (Pattern "(1 + 2) × 3") (renderAt ev state selected))
+           "Expected precedence parentheses in the default explanation"
+        check (contains (Pattern "(⟦1 + 2⟧#") annotated && contains (Pattern ") × 3") annotated &&
+           contains (Pattern "⟦(4, 5)⟧#") annotated)
+           "Expected grouping parentheses outside the annotation and tuple parentheses inside it"
+        check (contains (Pattern "(\x1b[35m\x1b[2m⟦\x1b[22m\x1b[39m1 + 2\x1b[35m\x1b[2m⟧#") coloured &&
+           contains (Pattern "\x1b[36m\x1b[2m⟦\x1b[22m\x1b[39m(4, 5)\x1b[36m\x1b[2m⟧#") coloured)
+           "Expected dim brackets and IDs with normal-intensity parentheses"
    , "trace/inline bindings quote string values" × do
         ev <- evaluate "s: str = \"a{b}\"\nlen(s)\n" "4"
         let state = explanationState ev.g Set.empty

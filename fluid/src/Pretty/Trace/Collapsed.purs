@@ -1,4 +1,4 @@
-module Pretty.Trace.Collapsed (renderCollapsed, renderExplanationTree) where
+module Pretty.Trace.Collapsed (renderCollapsed, renderExplanationTree, renderExplanationTreeWith, renderExplanationTreeAtWidth) where
 
 import Prelude
 import Bind (dottedName)
@@ -23,8 +23,8 @@ import Operator (Operator(..), assoc, binopSymbol, prec, unopSymbol)
 import Parsing.Expr (Assoc(..))
 import Path (Position)
 import Pretty (prettyP)
-import Pretty.Doc (spaces)
-import Pretty.Trace.Doc (Doc(..), text)
+import Pretty.Doc (config, spaces)
+import Pretty.Trace.Doc (Doc(..), ReferenceStyle(..), RegionKind(..), dimReference, text)
 import Pretty.Trace.Doc as Doc
 import Pretty.Trace.Tree (positionChildren, refName, valueAt, valueSummary)
 import Trace as Tr
@@ -36,19 +36,32 @@ import Val (Val(..))
 import Val as V
 
 renderCollapsed :: forall v. ExplanationState -> TraceTerm v -> String
-renderCollapsed state = Doc.render (const "·") <<< explanationDoc false (\_ -> text) (\_ -> text "·") state
+renderCollapsed state = Doc.render ReusedRefs config.lineWidth (const "·") <<< explanationDoc false (\_ -> text) (\_ -> text "·") state
 
 resultSummary :: forall s. DepGraph Val s -> Position -> Maybe String
 resultSummary g (a × path) = valueSummary <<< flip valueAt path <$> Map.lookup a g.vals
 
 renderExplanationTree :: forall s. DepGraph Val s -> ExplanationState -> Position -> TraceTerm (Val Unit) -> String
-renderExplanationTree g state selected term =
+renderExplanationTree = renderExplanationTreeWith ReusedRefs
+
+renderExplanationTreeWith :: forall s. ReferenceStyle -> DepGraph Val s -> ExplanationState -> Position -> TraceTerm (Val Unit) -> String
+renderExplanationTreeWith = renderExplanationTreeAtWidth config.lineWidth
+
+renderExplanationTreeAtWidth :: forall s. Int -> ReferenceStyle -> DepGraph Val s -> ExplanationState -> Position -> TraceTerm (Val Unit) -> String
+renderExplanationTreeAtWidth columns style g state selected term =
     joinWith "\n" (Array.fromFoldable (List.reverse tree.lines <#> (\line -> line tree.reused)))
     where
     tree =
-        let root × children = renderNode term
+        let
+            root × children = renderNode term
+            result = resultSummary g selected
+            line refs =
+                let
+                    heading = refHeading refs (reference term)
+                    available = columns - String.length heading
+                in dimReference style heading <> withResult (root available) result
         in render (Set.singleton (reference term)) Set.empty (positionChildren "" children)
-            ((\refs -> refHeading refs (reference term) <> withResult root (resultSummary g selected)) : Nil)
+            (line : Nil)
 
     -- Delay the first row's heading until later references have been collected.
     render seen repeated pending output = case pending of
@@ -58,23 +71,34 @@ renderExplanationTree g state selected term =
                 branch = position.linePrefix <> marker
                 ref = Tr.ValueRef p
             in if Set.member ref seen then
-                render seen (Set.insert ref repeated) rest (const (branch <> "↩ " <> refName ref) : output)
+                let targets = if style == ReusedRefs then Set.insert ref repeated else repeated
+                in render seen targets rest (const (branch <> "↩ " <> dimReference style (refName ref)) : output)
             else
                 let
                     expression × holes = renderNode (contractHidden g state (Hole ref))
-                    rendered = withResult expression (resultSummary g p)
+                    result = resultSummary g p
+                    name = label a
                     line refs =
-                        let heading = refHeading refs ref
-                        in case label a of
-                            Just name | isMultiline expression ->
-                                branch <> heading <> name <> "\n" <> position.childPrefix <> indentLines position.childPrefix rendered
-                            name ->
+                        let
+                            plainHeading = refHeading refs ref
+                            heading = dimReference style plainHeading
+                            inlineLabel = maybe "" (_ <> "  ") name
+                            available = columns - String.length (branch <> plainHeading <> inlineLabel)
+                            inline = expression available
+                        in case name of
+                            Just docLabel | isMultiline inline ->
                                 let
-                                    continuation = position.childPrefix <> spaces (String.length (marker <> heading))
-                                in branch <> heading <> maybe "" (_ <> "  ") name <> indentLines continuation rendered
+                                    bodyWidth = columns - String.length position.childPrefix
+                                    body = expression bodyWidth
+                                in branch <> heading <> docLabel <> "\n" <> position.childPrefix <>
+                                    indentLines position.childPrefix (withResult body result)
+                            _ ->
+                                let
+                                    continuation = position.childPrefix <> spaces (String.length (marker <> plainHeading))
+                                in branch <> heading <> inlineLabel <> indentLines continuation (withResult inline result)
                 in render (Set.insert ref seen) repeated (positionChildren position.childPrefix holes <> rest) (line : output)
 
-    refHeading refs ref = if Set.member ref refs then "[" <> refName ref <> "] " else ""
+    refHeading refs ref = if style /= ReusedRefs || Set.member ref refs then "[" <> refName ref <> "] " else ""
 
     -- Assign labels and collect their child rows from the same premise occurrences.
     renderNode node =
@@ -83,7 +107,7 @@ renderExplanationTree g state selected term =
             { accum: { children, next }, value } = mapAccumL addChild { children: Nil, next: 1 } doc
             numbered = next > 2
             rows = List.reverse children <#> \child -> if numbered then child else child { marker = "" }
-        in Doc.render (if numbered then ("·" <> _) else const "·") value × rows
+        in (\available -> Doc.render style available (if numbered then ("·" <> _) else const "·") value) × rows
 
     addChild { children, next } target =
         let number = subscript next
@@ -100,9 +124,8 @@ renderExplanationTree g state selected term =
         Nothing -> expression
 
     renderHole (Tr.ValueRef p@(a × _))
-        | isVisibleRoot state.visible p && Map.member a g.traces =
-            Region (Tr.ValueRef p) (Premise p)
-    renderHole ref = Region ref (bindingText g ref "·")
+        | isVisibleRoot state.visible p && Map.member a g.traces = Premise p
+    renderHole ref = bindingText g ref "·"
 
     label a = case Map.lookup a g.docs >>= flip Map.lookup g.vals of
         Just (Val _ (V.Lit (Str name))) ->
@@ -126,11 +149,15 @@ bindingText g (Tr.ValueRef (a × Nil)) name = text case Map.lookup a g.vals of
 bindingText _ _ name = text name
 
 explanationDoc :: forall v hole. Boolean -> (Tr.TraceRef -> String -> Doc hole) -> (Tr.TraceRef -> Doc hole) -> ExplanationState -> TraceTerm v -> Doc hole
-explanationDoc multiline binding renderHole state = render 0
+explanationDoc multiline binding renderHole state = case _ of
+    Hole ref -> renderHole ref
+    Rule ref trace -> ruleText ref 0 trace
     where
     render :: Int -> TraceTerm v -> Doc hole
     render _ (Hole ref) = renderHole ref
-    render context (Rule ref trace) = Region ref case trace of
+    render context (Rule ref trace) = Region (operationRegion trace) ref (ruleText ref context trace)
+
+    ruleText ref context = case _ of
         Tr.ExprTrace expression -> expressionText ref context expression
         Tr.AppTrace application -> applicationText context application
         Tr.StmtTrace statement -> statementText statement
@@ -174,8 +201,8 @@ explanationDoc multiline binding renderHole state = render 0
         Tr.Lambda definition -> parenthesise (context > 5) (text ("lambda " <> prettyP definition))
         Tr.App application -> applicationText context application
         Tr.Matrix _ rows ->
-            let cells = iteration <$> Array.concat rows
-            in if multiline then Matrix cells else text "[| " <> comma cells <> text " |]"
+            let cells = map (map iteration) rows
+            in if multiline then Matrix cells else text "[| " <> comma (Array.concat cells) <> text " |]"
         Tr.Subscript container index -> render 110 container <> text "[" <> indexText index <> text "]"
         Tr.ObjectConstructor name arguments -> text (dottedName name <> "(") <> comma (render 0 <$> arguments) <> text ")"
         Tr.Attribute name receiver -> render 110 receiver <> text ("." <> name)
@@ -217,9 +244,9 @@ explanationDoc multiline binding renderHole state = render 0
 
     executionRegion spacing layout term =
         if containsVisible state (reference term) then text (spacing <> "▽") <> layout (render 0 term)
-        else text spacing <> Region (reference term) (text "▷")
+        else text spacing <> Region Suffix (reference term) (text "▷")
 
-    indexText (Rule ref (Tr.ExprTrace (Tr.TupleLiteral indices))) = Region ref (comma (render 0 <$> indices))
+    indexText (Rule ref (Tr.ExprTrace (Tr.TupleLiteral indices))) = Region Operation ref (comma (render 0 <$> indices))
     indexText term = render 0 term
 
     binary context op operator left right =
@@ -284,6 +311,20 @@ explanationDoc multiline binding renderHole state = render 0
         Tr.ListYield { body } -> render 0 body
         Tr.DictYield { body: Pair key value } -> render 0 key <> text ": " <> render 0 value
 
+operationRegion :: forall v a. Tr.Trace v a -> RegionKind
+operationRegion = case _ of
+    Tr.AppTrace _ -> Operation
+    Tr.ExprTrace expression -> case expression of
+        Tr.Variable _ -> Unmarked
+        Tr.Literal _ -> Unmarked
+        Tr.ImLiteral _ -> Unmarked
+        Tr.Type _ -> Unmarked
+        Tr.ModMember _ _ -> Unmarked
+        Tr.DocExpr _ -> Unmarked
+        Tr.Matrix _ _ -> Suffix
+        _ -> Operation
+    _ -> Unmarked
+
 -- Higher numbers bind more tightly. Calls with execution markers bind loosely
 -- so an application used inside an arithmetic expression is parenthesised.
 precedence :: Operator -> Int
@@ -300,7 +341,7 @@ symbol E.Mul = "×"
 symbol op = binopSymbol op
 
 parenthesise :: forall hole. Boolean -> Doc hole -> Doc hole
-parenthesise true body = text "(" <> body <> text ")"
+parenthesise true body = Grouping body
 parenthesise false body = body
 
 comma :: forall f hole. Foldable f => f (Doc hole) -> Doc hole

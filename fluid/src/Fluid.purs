@@ -36,14 +36,16 @@ import Node.Encoding (Encoding(..))
 import Node.FS.Aff (mkdir', readTextFile, writeTextFile)
 import Node.FS.Perms (permsAll)
 import Node.Path (basenameWithoutExt, concat, dirname)
-import Node.Process (exit')
+import Node.Process (exit', lookupEnv)
 import Options.Applicative (Parser, command, execParser, fullDesc, header, help, helper, int, long, metavar, option, progDesc, short, some, strArgument, strOption, subparser, switch, value, (<**>))
 import Options.Applicative.Builder (info)
 import Parse (parseModule, parseProgram)
 import Path (Vertex(..))
 import Pretty (prettyP)
 import Pretty.Trace.Tree (renderTrace)
-import Pretty.Trace.Collapsed (renderExplanationTree)
+import Pretty.Doc (config)
+import Pretty.Trace.Collapsed (renderExplanationTreeAtWidth)
+import Pretty.Trace.Doc (ReferenceStyle(..))
 import Expr (Module) as E
 import SExpr (Import(..)) as S
 import Trace (TraceRef(..))
@@ -52,6 +54,9 @@ import Trace.Select (selectPosition)
 import Trace.Term (TraceTerm(..))
 import Util (type (×), orElse, orThrow, throw, withMsg, (×))
 import Val (valAt)
+
+foreign import stdoutIsTTY :: Effect Boolean
+foreign import stdoutColumns :: Effect Int
 
 type FileArgs =
    { local :: Boolean
@@ -72,6 +77,7 @@ type ExplainArgs =
    , document :: Maybe String
    , occurrence :: Maybe Int
    , at :: String
+   , showRefs :: Boolean
    }
 
 data Command = Parse_ FileArgs | Check FileArgs | Evaluate FileArgs | Trace_ FileArgs | Explain ExplainArgs | Build BuildArgs | Manifest (NonEmptyList String)
@@ -98,7 +104,8 @@ parseExplainArgs = ado
    document <- optional (strOption (long "doc" <> metavar "NAME" <> help "Select a documented value instead of the output"))
    occurrence <- optional (option int (long "occurrence" <> metavar "N" <> help "Zero-based occurrence of a repeated documentation label"))
    at <- strOption (long "at" <> metavar "PATH" <> value "" <> help "Value path, e.g. [0][1], [2,2], [\"key\"] or .field; indices are zero-based")
-   in { file, vertex, document, occurrence, at }
+   showRefs <- switch (long "show-refs" <> help "Show trace references for premises, operations and suppressed executions")
+   in { file, vertex, document, occurrence, at, showRefs }
 
 parseManifest :: Parser (NonEmptyList String)
 parseManifest = some (strArgument (metavar "DIR" <> help "Directory to write manifests under"))
@@ -128,16 +135,18 @@ dispatchCommand (Trace_ args) = report args $ stages args case _ of
    AsProgram { e, inputs, classes } -> Just <<< renderTrace <$> evalProgram inputs classes e
    AsModule _ _ -> throw "Tracing modules is not supported"
 
-dispatchCommand (Explain { file, vertex, document, occurrence, at }) = report file $ stages file case _ of
+dispatchCommand (Explain { file, vertex, document, occurrence, at, showRefs }) = report file $ stages file case _ of
    AsProgram { e, inputs, classes } -> do
       ev <- evalProgram inputs classes e
       selected <- orThrow (selectPosition ev vertex document occurrence at)
+      style <- liftEffect (referenceStyle showRefs)
+      width <- liftEffect stdoutColumns
       let
          state = explanationState ev.g (visible ev)
          term = case vertex, selected of
             Just _, _ × Nil -> contractHidden ev.g state (Hole (ValueRef selected))
             _, _ -> explainAt ev.g state selected
-      pure (Just (renderExplanationTree ev.g state selected term))
+      pure (Just (renderExplanationTreeAtWidth (if width > 0 then width else config.lineWidth) style ev.g state selected term))
    AsModule _ _ -> throw "Explaining modules is not supported"
 dispatchCommand (Build { specs, out, timing }) = do
    mkdir' out { recursive: true, mode: permsAll }
@@ -166,6 +175,16 @@ report { local, fluidSrcPaths } action = do
    code × msg <- runNodeT emptyFileCxt $ withRoots (srcPaths local fluidSrcPaths) action
    for_ msg log
    liftEffect (exit' code)
+
+referenceStyle :: Boolean -> Effect ReferenceStyle
+referenceStyle false = pure ReusedRefs
+referenceStyle true = do
+   tty <- stdoutIsTTY
+   noColour <- lookupEnv "NO_COLOR"
+   terminal <- lookupEnv "TERM"
+   pure if tty && not (maybe false (_ /= "") noColour) && terminal /= Just "dumb"
+      then ColouredRefs
+      else PlainRefs
 
 main :: Effect Unit
 main = runAff_ callback (dispatchCommand =<< liftEffect (execParser opts))
