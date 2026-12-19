@@ -620,6 +620,17 @@ traceTests =
                  ])
               "Expected multiline child explanations to start below their doc label"
            _ -> failTrace ev "Expected one documented intermediate"
+   , "trace/delimited collections wrap without changing premise order" × do
+        let
+           row first second = Doc.Delimited "[" "]" [ Doc.Premise first, Doc.Premise second ]
+           list = Doc.Delimited "[" "]" [ row "100" "200", row "300" "400" ]
+           render columns = Doc.render ReusedRefs columns identity list
+        check (render 40 == "[[100, 200], [300, 400]]") "Expected the lists to fit on one line"
+        check (render 20 == "[\n  [100, 200],\n  [300, 400]\n]") "Expected one nested list per line in order"
+        check
+           (Doc.render ReusedRefs 12 identity (Doc.Delimited "{" "}" [ Doc.text "a: 100", Doc.text "b: 200" ]) ==
+              "{\n  a: 100,\n  b: 200\n}")
+           "Expected dictionary delimiters and key-value pairs to be preserved when wrapping"
    , "trace/matrix layout keeps rows and wraps to available width" × do
         let
            matrix = Doc.Matrix (map (map Doc.text) [ [ "aa", "b", "ccc" ], [ "d", "ee", "f" ] ])

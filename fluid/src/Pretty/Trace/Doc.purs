@@ -23,6 +23,7 @@ data Doc hole
     | Grouping (Doc hole)
     | Body (Doc hole)
     | CalleeBody (Doc hole)
+    | Delimited String String (Array (Doc hole))
     | Matrix (Array (Array (Doc hole)))
     | Region RegionKind TraceRef (Doc hole)
 
@@ -95,14 +96,19 @@ render style columns label doc = case layout columns columns doc of
                 inner = width - config.indentation
                 laidOut@(Layout result) = layout inner (min inner (available - 1)) body
             in if isNothing result.width then block laidOut else characters " " <> laidOut
+        Delimited open close elements
+            | Array.null elements -> characters (open <> close)
+            | otherwise ->
+                let
+                    inner = width - config.indentation
+                    laidOut = layout inner (inner - 1) <$> elements
+                in delimited available open close "" laidOut \_ ->
+                    intercalate (characters ",\n") laidOut
         Matrix rows ->
             let
                 inner = width - config.indentation
                 laidOut = map (map (layout inner inner)) rows
-                compact@(Layout result) = characters "[| " <> intercalate (characters ", ") (Array.concat laidOut) <> characters " |]"
-            in case result.width of
-                Just used | used <= available -> compact
-                _ -> characters "[|" <> block (matrixLines inner laidOut) <> characters "\n|]"
+            in delimited available "[|" "|]" " " (Array.concat laidOut) \_ -> matrixLines inner laidOut
         Region kind ref body -> case style, kind, body of
             ReusedRefs, _, _ -> layout width available body
             _, Unmarked, _ -> layout width available body
@@ -123,6 +129,15 @@ render style columns label doc = case layout columns columns doc of
 
     remaining width available (Layout result) =
         fromMaybe (width - result.lastWidth) ((available - _) <$> result.width)
+
+delimited :: Int -> String -> String -> String -> Array Layout -> (Unit -> Layout) -> Layout
+delimited available open close padding elements expanded =
+    let
+        compact@(Layout result) =
+            characters (open <> padding) <> intercalate (characters ", ") elements <> characters (padding <> close)
+    in case result.width of
+        Just used | used <= available -> compact
+        _ -> characters open <> block (expanded unit) <> characters ("\n" <> close)
 
 matrixLines :: Int -> Array (Array Layout) -> Layout
 matrixLines available rows =

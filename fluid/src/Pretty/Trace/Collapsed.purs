@@ -194,17 +194,19 @@ explanationDoc multiline binding renderHole state = case _ of
         Tr.CondFalse condition skipped chosen ->
             parenthesise (context > 5)
                 (source skipped <> text " if " <> render 6 condition <> text " else " <> render 5 chosen)
-        Tr.ListLiteral elements -> text "[" <> comma (render 0 <$> elements) <> text "]"
-        Tr.TupleLiteral elements -> tuple (render 0 <$> elements)
+        Tr.ListLiteral elements -> collection "[" "]" (render 0 <$> elements)
+        Tr.TupleLiteral elements -> case render 0 <$> elements of
+            element : Nil -> collection "(" ")" [ element <> text "," ]
+            items -> collection "(" ")" items
         Tr.DictLiteral entries ->
-            text "{" <> comma (entries <#> \(Pair key value) -> render 0 key <> text ": " <> render 0 value) <> text "}"
+            collection "{" "}" (entries <#> \(Pair key value) -> render 0 key <> text ": " <> render 0 value)
         Tr.Lambda definition -> parenthesise (context > 5) (text ("lambda " <> prettyP definition))
         Tr.App application -> applicationText context application
         Tr.Matrix _ rows ->
             let cells = map (map iteration) rows
             in if multiline then Matrix cells else text "[| " <> comma (Array.concat cells) <> text " |]"
         Tr.Subscript container index -> render 110 container <> text "[" <> indexText index <> text "]"
-        Tr.ObjectConstructor name arguments -> text (dottedName name <> "(") <> comma (render 0 <$> arguments) <> text ")"
+        Tr.ObjectConstructor name arguments -> text (dottedName name) <> collection "(" ")" (render 0 <$> arguments)
         Tr.Attribute name receiver -> render 110 receiver <> text ("." <> name)
         Tr.DocExpr body -> render context body
         -- Keep the source once; expose qualifier execution only when it
@@ -238,7 +240,12 @@ explanationDoc multiline binding renderHole state = case _ of
 
     argumentsText = case _ of
         argument : Nil -> render 110 argument
-        arguments -> text "(" <> comma (render 0 <$> arguments) <> text ")"
+        arguments -> collection "(" ")" (render 0 <$> arguments)
+
+    collection :: forall f. Foldable f => String -> String -> f (Doc hole) -> Doc hole
+    collection open close elements
+        | multiline = Delimited open close (Array.fromFoldable elements)
+        | otherwise = text open <> comma elements <> text close
 
     iteration term = executionRegion "" identity term
 
@@ -346,9 +353,6 @@ parenthesise false body = body
 
 comma :: forall f hole. Foldable f => f (Doc hole) -> Doc hole
 comma = Join ", " <<< Array.fromFoldable
-
-tuple :: forall hole. List (Doc hole) -> Doc hole
-tuple elements = text "(" <> comma elements <> text (if List.length elements == 1 then ",)" else ")")
 
 -- These fragments are retained source syntax, not executed premises.
 source :: forall hole. E.Expr -> Doc hole
