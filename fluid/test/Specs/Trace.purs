@@ -567,36 +567,45 @@ traceTests =
         ev <- evaluate "a: int = @doc(\"a\") 2\nb: int = @doc(\"b\") (a + a)\na + b\n" "6"
         let state = explanationState ev.g (visible ev)
         let selected = ev.out × Nil
-        check
-           (renderExplanationTree ev.g state selected (explainAt ev.g state selected) ==
-              "·₁ + ·₂ ⇓ 6\n├─ ₁ a  2 ⇓ 2\n└─ ₂ b  ·₁ + ·₂ ⇓ 4\n   ├─ ₁ ↩ a ⇓ 2\n   └─ ₂ ↩ ₁")
-           "Expected one child per hole and a short reference to the first occurrence under the same parent"
-        case documentedAs ev.g "b" of
-           [ b ] -> check
-              (renderAt ev state (b × Nil) == "·₁ + ·₂ ⇓ 4\n├─ ₁ a  2 ⇓ 2\n└─ ₂ ↩ ₁")
-              "Expected the sibling reference to omit the repeated value"
-           _ -> failTrace ev "Expected one documented b"
+        case documentedAs ev.g "a" × documentedAs ev.g "b" of
+           [ a ] × [ b ] -> do
+              let id = "#" <> show a
+              check
+                 (renderAt ev state selected == joinWith "\n"
+                    [ "·₁ + ·₂ ⇓ 6"
+                    , "├─ ₁ [" <> id <> "] a  2 ⇓ 2"
+                    , "└─ ₂ b  ·₁ + ·₂ ⇓ 4"
+                    , "   ├─ ₁ ↩ " <> id
+                    , "   └─ ₂ ↩ " <> id
+                    ])
+                 "Expected both cross-branch repeats to identify the original vertex"
+              check
+                 (renderAt ev state (b × Nil) == "·₁ + ·₂ ⇓ 4\n├─ ₁ [" <> id <> "] a  2 ⇓ 2\n└─ ₂ ↩ " <> id)
+                 "Expected a sibling repeat to identify its target vertex"
+           _ -> failTrace ev "Expected one documented a and one documented b"
    , "trace/explanation tree lays out nested multi-statement callees" × do
         program <- loadFile fluidSrcPaths (File "dependence/collapsed/multiline.fld")
         ev <- evaluate program "9"
         let state = explanationState ev.g (visible ev)
         let selected = ev.out × Nil
-        check
-           (renderExplanationTree ev.g state selected (explainAt ev.g state selected) ==
+        case documentedAs ev.g "intermediate" of
+           [ intermediate ] -> check
+              (renderAt ev state selected ==
               joinWith "\n"
                  [ "outer 3 ▽"
                  , "  y = ·₁"
                  , "  return ·₂ + 1"
                  , "⇓ 9"
-                 , "├─ ₁ intermediate"
+                 , "├─ ₁ [#" <> show intermediate <> "] intermediate"
                  , "│  inner x{3} ▽"
                  , "│    z = x{3} + 1"
                  , "│    return ·"
                  , "│  ⇓ 8"
                  , "│  └─ product  z{4} × 2 ⇓ 8"
-                 , "└─ ₂ ↩ ₁"
+                 , "└─ ₂ ↩ #" <> show intermediate
                  ])
-           "Expected multiline child explanations to start below their doc label"
+              "Expected multiline child explanations to start below their doc label"
+           _ -> failTrace ev "Expected one documented intermediate"
    , "trace/explanation tree puts long matrix cells on separate lines" × do
         ev <- evaluate "long_binding_for_visible_cells: int = 2\n[| (@doc(\"col\") j) + long_binding_for_visible_cells + i for (i, j) in (1, 3) |]\n"
            "2, 3, 4"

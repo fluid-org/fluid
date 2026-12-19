@@ -26,7 +26,7 @@ import Pretty (prettyP)
 import Pretty.Doc (spaces)
 import Pretty.Trace.Doc (Doc(..), text)
 import Pretty.Trace.Doc as Doc
-import Pretty.Trace.Tree (positionChildren, valueAt, valueSummary)
+import Pretty.Trace.Tree (positionChildren, refName, valueAt, valueSummary)
 import Trace as Tr
 import Trace.Explain (ExplanationState, containsVisible, contractHidden, isVisibleRoot)
 import Trace.Term (TraceTerm(..), reference)
@@ -42,56 +42,54 @@ resultSummary :: forall s. DepGraph Val s -> Position -> Maybe String
 resultSummary g (a × path) = valueSummary <<< flip valueAt path <$> Map.lookup a g.vals
 
 renderExplanationTree :: forall s. DepGraph Val s -> ExplanationState -> Position -> TraceTerm (Val Unit) -> String
-renderExplanationTree g state selected term = joinWith "\n" (Array.fromFoldable (List.reverse lines))
+renderExplanationTree g state selected term =
+    joinWith "\n" (Array.fromFoldable (List.reverse tree.lines <#> (\line -> line tree.reused)))
     where
-    lines =
+    tree =
         let root × children = renderNode term
-        in render (Set.singleton (reference term)) (positionChildren "" children) (withResult root (resultSummary g selected) : Nil)
+        in render (Set.singleton (reference term)) Set.empty (positionChildren "" children)
+            ((\refs -> refHeading refs (reference term) <> withResult root (resultSummary g selected)) : Nil)
 
-    render seen pending output = case pending of
-        Nil -> output
-        (position × { target: p@(a × _), marker, earlier }) : rest ->
-            let branch = position.linePrefix <> marker
-            in case earlier of
-                Just first -> render seen rest ((branch <> "↩ " <> first) : output)
-                Nothing ->
-                    let
-                        ref = Tr.ValueRef p
-                        result = resultSummary g p
-                    in if Set.member ref seen then
-                        let line = withResult (branch <> "↩" <> maybe "" (" " <> _) (label a)) result
-                        in render seen rest (line : output)
-                    else
-                        let
-                            expression × holes = renderNode (contractHidden g state (Hole ref))
-                            rendered = withResult expression result
-                            line = case label a of
-                                Just name | isMultiline expression ->
-                                    branch <> name <> "\n" <> position.childPrefix <> indentLines position.childPrefix rendered
-                                name ->
-                                    let
-                                        heading = maybe "" (_ <> "  ") name
-                                        continuation = position.childPrefix <> spaces (String.length marker)
-                                    in branch <> heading <> indentLines continuation rendered
-                        in render (Set.insert ref seen) (positionChildren position.childPrefix holes <> rest) (line : output)
+    -- Delay the first row's heading until later references have been collected.
+    render seen repeated pending output = case pending of
+        Nil -> { lines: output, reused: repeated }
+        (position × { target: p@(a × _), marker }) : rest ->
+            let
+                branch = position.linePrefix <> marker
+                ref = Tr.ValueRef p
+            in if Set.member ref seen then
+                render seen (Set.insert ref repeated) rest (const (branch <> "↩ " <> refName ref) : output)
+            else
+                let
+                    expression × holes = renderNode (contractHidden g state (Hole ref))
+                    rendered = withResult expression (resultSummary g p)
+                    line refs =
+                        let heading = refHeading refs ref
+                        in case label a of
+                            Just name | isMultiline expression ->
+                                branch <> heading <> name <> "\n" <> position.childPrefix <> indentLines position.childPrefix rendered
+                            name ->
+                                let
+                                    continuation = position.childPrefix <> spaces (String.length (marker <> heading))
+                                in branch <> heading <> maybe "" (_ <> "  ") name <> indentLines continuation rendered
+                in render (Set.insert ref seen) repeated (positionChildren position.childPrefix holes <> rest) (line : output)
+
+    refHeading refs ref = if Set.member ref refs then "[" <> refName ref <> "] " else ""
 
     -- Assign labels and collect their child rows from the same premise occurrences.
     renderNode node =
         let
             doc = explanationDoc true (bindingText g) renderHole state node
-            { accum: { children, next }, value } = mapAccumL addChild { first: Map.empty, children: Nil, next: 1 } doc
+            { accum: { children, next }, value } = mapAccumL addChild { children: Nil, next: 1 } doc
             numbered = next > 2
             rows = List.reverse children <#> \child -> if numbered then child else child { marker = "" }
         in Doc.render (if numbered then ("·" <> _) else const "·") value × rows
 
-    addChild { first, children, next } target =
-        let
-            number = subscript next
-            earlier = Map.lookup target first
+    addChild { children, next } target =
+        let number = subscript next
         in
             { accum:
-                { first: maybe (Map.insert target number first) (const first) earlier
-                , children: { target, marker: number <> " ", earlier } : children
+                { children: { target, marker: number <> " " } : children
                 , next: next + 1
                 }
             , value: number

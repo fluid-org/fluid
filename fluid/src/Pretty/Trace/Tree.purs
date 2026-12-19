@@ -1,4 +1,4 @@
-module Pretty.Trace.Tree (TreePosition, positionChildren, renderTrace, valueAt, valueSummary) where
+module Pretty.Trace.Tree (TreePosition, positionChildren, refName, renderTrace, valueAt, valueSummary) where
 
 import Prelude
 
