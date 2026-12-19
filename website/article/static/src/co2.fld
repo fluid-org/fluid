@@ -1,4 +1,4 @@
-from fluid.view import Dimensions, LineChart, LinePlot, MultiView, Point, TickLabels, Default, Scales, Auto, FromZero, Fixed, Padded, Ticks, AxisTicks, AutoTicks, AutoFormat, Every, default_ticks
+from fluid.view import Dimensions, LineChart, LinePlot, MultiView, Point, TickLabels, Default, Scales, Auto, FromZero, Fixed, Padded, Ticks, AxisTicks, AutoTicks, AutoFormat, Every, default_ticks, default_colours
 
 co2: list[dict[str, int]] = @doc("co2") [
   {"year": 1960, "ppm": 315}, {"year": 1970, "ppm": 326}, {"year": 1980, "ppm": 339}, {"year": 1990, "ppm": 354},
@@ -14,6 +14,7 @@ def chart(caption: str, scales: Scales, ticks: Ticks) -> LineChart:
     caption=caption,
     scales=scales,
     ticks=ticks,
+    colours=default_colours,
     plots=[LinePlot(name="CO2", points=[Point(x=r["year"], y=r["ppm"]) for r in co2])]
   )
 

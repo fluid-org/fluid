@@ -6,14 +6,15 @@ import App.Util (Attrs, Dimensions(..), SelStates, Selectable, 𝕊, classes, co
 import App.Util.Selector (ObjArg, ViewSelSetter, listElement)
 import App.View.Util (class Viewable, Select, registerMouseListeners)
 import App.View.Util.Axes (TickLabels(..), Ticks(..), create_xAxis, create_yAxis, d3Ticks)
-import App.View.Util.D3 (Coord, ElementType(..), Margin, colorScale, create, datum, dimensions, line, remove, scaleLinear, selectAll, setAttrs, setDatum, setStyles, setText, textHeight, textWidth, translate)
+import App.View.Util.Colours (Colours, plotColours)
+import App.View.Util.D3 (Coord, ElementType(..), Margin, create, datum, dimensions, line, remove, scaleLinear, selectAll, setAttrs, setDatum, setStyles, setText, textHeight, textWidth, translate)
 import App.View.Util.D3 (Selection) as D3
 import App.View.Util.Point (Point(..))
 import App.View.Util.Scale (Interval, Scales(..), domain)
 import Bind ((↦), (⟼))
 
 import Types.Defs (cLineChart, cLinePlot, f_plots, f_points)
-import Data.Array (concat, elemIndex, mapWithIndex)
+import Data.Array (concat, mapWithIndex)
 import Data.Array.NonEmpty (NonEmptyArray, fromArray, nub)
 import Data.Foldable (intercalate, length)
 import Data.Int (toNumber)
@@ -23,7 +24,7 @@ import Data.Semigroup.Foldable (maximum, minimum)
 import Data.Tuple (fst, snd, uncurry)
 import Effect (Effect, foreachE)
 import Lattice ((∨), (∧))
-import Util (type (×), Endo, definitely', init, nonEmpty, tail, zipWith, (!), (×))
+import Util (type (×), Endo, init, nonEmpty, tail, zipWith, (!), (×))
 
 newtype LineChart = LineChart
    { size :: Dimensions (Selectable Int)
@@ -31,6 +32,7 @@ newtype LineChart = LineChart
    , caption :: Selectable String
    , scales :: Scales
    , ticks :: Ticks
+   , colours :: Colours
    , plots :: Array LinePlot
    }
 
@@ -53,9 +55,6 @@ point_smallRadius = 2
 fill :: SelStates 𝕊 -> String -> String
 fill sel = if isPersistent sel then flip colorShade (-30) else identity
 
-nameCol :: Int -> String
-nameCol = colorScale "schemePastel1"
-
 -- 0-based indices of line plot and point within line plot; see data binding in .js
 type PointCoordinate = { i :: Int, j :: Int }
 type SegmentCoordinates = { i :: Int, j1 :: Int, j2 :: Int }
@@ -65,7 +64,7 @@ instance Viewable LineChart Unit where
    isLeaf = const false
 
    setSelection :: ObjArg -> Unit -> LineChart -> Select -> D3.Selection -> Effect Unit
-   setSelection arg _ (LineChart { plots }) redraw rootElement = do
+   setSelection arg _ (LineChart { colours, plots }) redraw rootElement = do
       points <- rootElement # selectAll ".linechart-point"
 
       foreachE points \point -> do
@@ -84,9 +83,9 @@ instance Viewable LineChart Unit where
          , "fill" ↦ fill'
          ]
          where
-         LinePlot { name, points } = plots ! i
+         LinePlot { points } = plots ! i
          sel = selState (points ! j)
-         fill' = fill sel (nameCol $ definitely' $ elemIndex (fst name) (names plots))
+         fill' = fill sel (plotCols ! i)
 
       segmentAttrs :: SegmentCoordinates -> Attrs
       segmentAttrs { i, j1, j2 } =
@@ -94,9 +93,12 @@ instance Viewable LineChart Unit where
          , "stroke-width" ⟼ if isTransient sel then 2 else if isPersistent sel then 2 else 1
          ]
          where
-         LinePlot { name, points } = plots ! i
+         LinePlot { points } = plots ! i
          sel = selState (points ! j1) ∧ selState (points ! j2)
-         fill' = fill sel (nameCol $ definitely' $ elemIndex (fst name) (names plots))
+         fill' = fill sel (plotCols ! i)
+
+      plotCols :: Array String
+      plotCols = plotColours colours (names plots)
 
       selState :: Point Number -> SelStates 𝕊
       selState (Point { x, y }) = snd x ∨ snd y
@@ -106,7 +108,7 @@ instance Viewable LineChart Unit where
          listElement j >>> arg cLinePlot f_points >>> listElement i >>> arg cLineChart f_plots
 
    createElement :: Unit -> LineChart -> D3.Selection -> Effect D3.Selection
-   createElement _ (LineChart { size, tickLabels, caption, scales: Scales scales, ticks: Ticks ticks, plots }) parent = do
+   createElement _ (LineChart { size, tickLabels, caption, scales: Scales scales, ticks: Ticks ticks, colours, plots }) parent = do
       svg <- parent # create SVG [ "width" ⟼ width, "height" ⟼ height ]
       { x: xAxisHeight, y: yAxisWidth } <- axisWidth svg
 
@@ -143,6 +145,9 @@ instance Viewable LineChart Unit where
       pure g
 
       where
+      plotCols :: Array String
+      plotCols = plotColours colours (names plots)
+
       caption_class = "title-text"
       caption_height = textHeight caption_class (fst caption) * 2
       Dimensions { height, width } = size <#> fst
@@ -238,7 +243,7 @@ instance Viewable LineChart Unit where
                     >=> setText name
                )
             void $ g # create Circle
-               [ "fill" ↦ nameCol (definitely' $ elemIndex name (names plots))
+               [ "fill" ↦ plotCols ! i
                , "r" ⟼ point_smallRadius
                , "cx" ⟼ circle_centre
                , "cy" ⟼ circle_centre
