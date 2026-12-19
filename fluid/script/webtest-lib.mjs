@@ -157,13 +157,12 @@ export async function waitForReady(page, timeout = TIMEOUT) {
 
 export async function clickToggle(page) {
    await waitForReady(page)
-   // data pane hidden by class (Svelte page) or by unchecked toggle; drop class selector with Svelte components
+   // data pane hidden by class of grid (Svelte page) or by unchecked toggle; drop grid selectors with Svelte components
    const toggle = "[title='Show data pane']"
-   const unchecked = `:has(input${toggle}:not(:checked))`
-   await waitFor(page, `#grid:is(.data-pane-hidden, ${unchecked})`)
+   await waitFor(page, `#grid.data-pane-hidden, input${toggle}:not(:checked)`)
    await waitFor(page, toggle)
    await click(page, toggle)
-   await waitFor(page, `#grid:not(.data-pane-hidden, ${unchecked})`)
+   await waitFor(page, `#grid:not(.data-pane-hidden), input${toggle}:checked`)
 }
 
 async function browserTests(url, browserName, viewport, tests, loadTimeout = TIMEOUT) {

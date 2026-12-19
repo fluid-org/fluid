@@ -56,6 +56,7 @@ data ElementType
    | Circle
    | Div
    | G
+   | Input
    | Line
    | Path
    | Rect

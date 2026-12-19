@@ -164,25 +164,52 @@ nav ul li.active-page a {
 	--text-pane-width: 800px;
 }
 
-.grid-container {
+main {
 	display: grid;
 	justify-content: center;
 	grid-template-columns: auto var(--toggle-button-width) var(--text-pane-width);
 }
 
-.grid-container:has(input.toggle-button:not(:checked)) {
-	grid-template-columns: 0 var(--toggle-button-width) var(--text-pane-width);
+main > *,
+main > fluid-figure > * {
+	grid-column: 3;
+	justify-self: start;
+}
+
+main > fluid-figure {
+	display: contents;
+}
+
+main > fluid-figure > .data-pane {
+	grid-column: 1;
+	justify-self: stretch;
+	align-self: start;
+}
+
+main > fluid-figure > .data-pane-column {
+	padding-right: 0;
+	margin-right: 0.25em;
+}
+
+main > fluid-figure > input.toggle-button {
+	grid-column: 2;
+}
+
+fluid-figure:has(> input.toggle-button:not(:checked)) > .data-pane,
+fluid-figure:has([id$='-input']:empty) > input.toggle-button {
+	display: none;
 }
 
 @media (max-width: 900px) {
-	.grid-container {
+	main {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
 		padding: 0 1em;
 	}
 
-	.grid-container > * {
+	main > :not(fluid-figure),
+	main > fluid-figure > :not(input) {
 		max-width: 100%;
 		width: 100%;
 	}
@@ -248,13 +275,11 @@ input.toggle-button:hover {
 	border-right: 1px dotted #cccccc;
 }
 
-.data-pane-hidden .data-pane,
-.grid-container:has(input.toggle-button:not(:checked)) .data-pane {
+.data-pane-hidden .data-pane {
 	visibility: hidden;
 }
 
-.data-pane-hidden .data-pane *,
-.grid-container:has(input.toggle-button:not(:checked)) .data-pane * {
+.data-pane-hidden .data-pane * {
 	display: none;
 }
 

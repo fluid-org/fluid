@@ -274,11 +274,7 @@ fluid-figure {
 	}
 }
 
-.fig-loading:only-child {
+.fig-loading {
 	color: fuchsia;
 	animation: fadeIn 2s ease-in-out infinite alternate;
-}
-
-.fig-loading:not(:only-child) {
-	display: none;
 }
