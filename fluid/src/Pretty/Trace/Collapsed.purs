@@ -4,7 +4,7 @@ import Prelude
 import Bind (dottedName)
 import Data.Array as Array
 import Data.Enum (fromEnum, toEnum)
-import Data.Foldable (class Foldable, foldl, intercalate)
+import Data.Foldable (class Foldable, intercalate)
 import Data.FunctorWithIndex (mapWithIndex)
 import Data.List (List(..), (:))
 import Data.List as List
@@ -14,6 +14,7 @@ import Data.Set as Set
 import Data.String (Pattern(..), Replacement(..), contains, joinWith, replaceAll)
 import Data.String.CodeUnits as CodeUnits
 import Data.String.CodePoints as String
+import Data.Traversable (mapAccumL)
 import DepGraph (DepGraph)
 import Dict as Dict
 import Expr as E
@@ -22,6 +23,9 @@ import Operator (Operator(..), assoc, binopSymbol, prec, unopSymbol)
 import Parsing.Expr (Assoc(..))
 import Path (Position)
 import Pretty (prettyP)
+import Pretty.Doc (spaces)
+import Pretty.Trace.Doc (Doc(..), text)
+import Pretty.Trace.Doc as Doc
 import Pretty.Trace.Tree (positionChildren, valueAt, valueSummary)
 import Trace as Tr
 import Trace.Explain (ExplanationState, containsVisible, contractHidden, isVisibleRoot)
@@ -32,7 +36,7 @@ import Val (Val(..))
 import Val as V
 
 renderCollapsed :: forall v. ExplanationState -> TraceTerm v -> String
-renderCollapsed state = plainText <<< renderUsing false (\_ -> text) (\_ -> text "·") state
+renderCollapsed state = Doc.render (const "·") <<< explanationDoc false (\_ -> text) (\_ -> text "·") state
 
 resultSummary :: forall s. DepGraph Val s -> Position -> Maybe String
 resultSummary g (a × path) = valueSummary <<< flip valueAt path <$> Map.lookup a g.vals
@@ -67,26 +71,30 @@ renderExplanationTree g state selected term = joinWith "\n" (Array.fromFoldable 
                                 name ->
                                     let
                                         heading = maybe "" (_ <> "  ") name
-                                        continuation = position.childPrefix <> joinWith "" (Array.replicate (String.length marker) " ")
+                                        continuation = position.childPrefix <> spaces (String.length marker)
                                     in branch <> heading <> indentLines continuation rendered
                         in render (Set.insert ref seen) (positionChildren position.childPrefix holes <> rest) (line : output)
 
-    -- Number only the holes that the renderer actually displayed, in first-use order.
+    -- Assign labels and collect their child rows from the same premise occurrences.
     renderNode node =
-        let Rendered rendered = renderUsing true (annotateBinding g) renderHole state node
-        in case rendered.holes of
-            _ : _ : _ ->
-                let
-                    numbered = mapWithIndex (\i target -> target × subscript (i + 1)) rendered.holes
-                    { children } = foldl addChild { first: Map.empty, children: Nil } numbered
-                in rendered.numbered 1 × List.reverse children
-            _ -> rendered.plain × (rendered.holes <#> \target -> { target, marker: "", earlier: Nothing })
+        let
+            doc = explanationDoc true (bindingText g) renderHole state node
+            { accum: { children, next }, value } = mapAccumL addChild { first: Map.empty, children: Nil, next: 1 } doc
+            numbered = next > 2
+            rows = List.reverse children <#> \child -> if numbered then child else child { marker = "" }
+        in Doc.render (if numbered then ("·" <> _) else const "·") value × rows
 
-    addChild { first, children } (target × number) =
-        let earlier = Map.lookup target first
+    addChild { first, children, next } target =
+        let
+            number = subscript next
+            earlier = Map.lookup target first
         in
-            { first: maybe (Map.insert target number first) (const first) earlier
-            , children: { target, marker: number <> " ", earlier } : children
+            { accum:
+                { first: maybe (Map.insert target number first) (const first) earlier
+                , children: { target, marker: number <> " ", earlier } : children
+                , next: next + 1
+                }
+            , value: number
             }
 
     withResult expression = case _ of
@@ -95,8 +103,8 @@ renderExplanationTree g state selected term = joinWith "\n" (Array.fromFoldable 
 
     renderHole (Tr.ValueRef p@(a × _))
         | isVisibleRoot state.visible p && Map.member a g.traces =
-            Rendered { plain: "·", numbered: ("·" <> _) <<< subscript, holes: p : Nil, count: 1 }
-    renderHole ref = annotateBinding g ref "·"
+            Region (Tr.ValueRef p) (Premise p)
+    renderHole ref = Region ref (bindingText g ref "·")
 
     label a = case Map.lookup a g.docs >>= flip Map.lookup g.vals of
         Just (Val _ (V.Lit (Str name))) ->
@@ -109,51 +117,22 @@ subscript = CodeUnits.fromCharArray <<< map digit <<< CodeUnits.toCharArray <<< 
     digit ch = fromMaybe ch (toEnum (fromEnum '₀' + fromEnum ch - fromEnum '0'))
 
 -- Annotate recorded reads, not names looked up in a final environment
-annotateBinding :: forall s. DepGraph Val s -> Tr.TraceRef -> String -> Rendered
-annotateBinding g (Tr.ValueRef (a × Nil)) name = text case Map.lookup a g.vals of
+bindingText :: forall s hole. DepGraph Val s -> Tr.TraceRef -> String -> Doc hole
+bindingText g (Tr.ValueRef (a × Nil)) name = text case Map.lookup a g.vals of
         Just value@(Val _ base) -> case base of
             V.Fun _ -> name
             V.Module _ -> name
             V.TypeAlias _ _ -> name
             _ -> name <> "{" <> valueSummary value <> "}"
         Nothing -> name
-annotateBinding _ _ name = text name
+bindingText _ _ name = text name
 
--- Keep visible hole occurrences in the order in which the text is assembled.
-newtype Rendered = Rendered
-    { plain :: String
-    , numbered :: Int -> String
-    , holes :: List Position
-    , count :: Int
-    }
-
-instance Semigroup Rendered where
-    append (Rendered left) (Rendered right) = Rendered
-        { plain: left.plain <> right.plain
-        , numbered: \start -> left.numbered start <> right.numbered (start + left.count)
-        , holes: left.holes <> right.holes
-        , count: left.count + right.count
-        }
-
-instance Monoid Rendered where
-    mempty = text ""
-
-text :: String -> Rendered
-text value = Rendered { plain: value, numbered: const value, holes: Nil, count: 0 }
-
-plainText :: Rendered -> String
-plainText (Rendered rendered) = rendered.plain
-
-formatText :: (String -> String) -> Rendered -> Rendered
-formatText format (Rendered rendered) =
-    Rendered (rendered { plain = format rendered.plain, numbered = format <<< rendered.numbered })
-
-renderUsing :: forall v. Boolean -> (Tr.TraceRef -> String -> Rendered) -> (Tr.TraceRef -> Rendered) -> ExplanationState -> TraceTerm v -> Rendered
-renderUsing multiline annotate renderHole state = render 0
+explanationDoc :: forall v hole. Boolean -> (Tr.TraceRef -> String -> Doc hole) -> (Tr.TraceRef -> Doc hole) -> ExplanationState -> TraceTerm v -> Doc hole
+explanationDoc multiline binding renderHole state = render 0
     where
-    render :: Int -> TraceTerm v -> Rendered
+    render :: Int -> TraceTerm v -> Doc hole
     render _ (Hole ref) = renderHole ref
-    render context (Rule ref trace) = case trace of
+    render context (Rule ref trace) = Region ref case trace of
         Tr.ExprTrace expression -> expressionText ref context expression
         Tr.AppTrace application -> applicationText context application
         Tr.StmtTrace statement -> statementText statement
@@ -170,11 +149,11 @@ renderUsing multiline annotate renderHole state = render 0
             Tr.ReturnAlias term -> render context term
 
     expressionText ref context = case _ of
-        Tr.Variable name -> annotate ref name
+        Tr.Variable name -> binding ref name
         Tr.Literal literal -> text (prettyP literal)
         Tr.ImLiteral coefficient -> text (prettyP (E.Imaginary coefficient))
         Tr.Type ty -> text (prettyP ty)
-        Tr.ModMember name member -> annotate ref (dottedName name <> "." <> member)
+        Tr.ModMember name member -> binding ref (dottedName name <> "." <> member)
         Tr.Binary op left right -> binary context (Binary op) (symbol op) left right
         Tr.Unary op argument ->
             let priority = precedence (Unary op)
@@ -197,11 +176,8 @@ renderUsing multiline annotate renderHole state = render 0
         Tr.Lambda definition -> parenthesise (context > 5) (text ("lambda " <> prettyP definition))
         Tr.App application -> applicationText context application
         Tr.Matrix _ rows ->
-            let
-                cells = iteration <$> Array.concat rows
-                compact = text "[| " <> comma cells <> text " |]"
-            in if multiline then matrixLayout compact (text "[|" <> indentedBody (intercalate (text ",\n") cells) <> text "\n|]")
-               else compact
+            let cells = iteration <$> Array.concat rows
+            in if multiline then Matrix cells else text "[| " <> comma cells <> text " |]"
         Tr.Subscript container index -> render 110 container <> text "[" <> indexText index <> text "]"
         Tr.ObjectConstructor name arguments -> text (dottedName name <> "(") <> comma (render 0 <$> arguments) <> text ")"
         Tr.Attribute name receiver -> render 110 receiver <> text ("." <> name)
@@ -233,8 +209,7 @@ renderUsing multiline annotate renderHole state = render 0
 
     call function arguments = render 110 function <> text " " <> argumentsText arguments
 
-    calleeBody = formatText \body ->
-        if multiline && isMultiline body then indentBody body else " " <> body
+    calleeBody body = if multiline then CalleeBody body else text " " <> body
 
     argumentsText = case _ of
         argument : Nil -> render 110 argument
@@ -244,9 +219,9 @@ renderUsing multiline annotate renderHole state = render 0
 
     executionRegion spacing layout term =
         if containsVisible state (reference term) then text (spacing <> "▽") <> layout (render 0 term)
-        else text (spacing <> "▷")
+        else text spacing <> Region (reference term) (text "▷")
 
-    indexText (Rule _ (Tr.ExprTrace (Tr.TupleLiteral indices))) = comma (render 0 <$> indices)
+    indexText (Rule ref (Tr.ExprTrace (Tr.TupleLiteral indices))) = Region ref (comma (render 0 <$> indices))
     indexText term = render 0 term
 
     binary context op operator left right =
@@ -299,7 +274,7 @@ renderUsing multiline annotate renderHole state = render 0
 
     branchBody body =
         let rendered = render 0 body
-        in if multiline then indentedBody rendered else text " " <> rendered
+        in if multiline then Body rendered else text " " <> rendered
 
     qualifierText = case _ of
         Tr.GeneratorTrace value branches ->
@@ -322,37 +297,20 @@ isMultiline = contains (Pattern "\n")
 indentLines :: String -> String -> String
 indentLines prefix = replaceAll (Pattern "\n") (Replacement ("\n" <> prefix))
 
-indentedBody :: Rendered -> Rendered
-indentedBody = formatText indentBody
-
-indentBody :: String -> String
-indentBody body = "\n  " <> indentLines "  " body
-
-matrixLayout :: Rendered -> Rendered -> Rendered
-matrixLayout (Rendered compact) (Rendered expanded) =
-    Rendered (compact
-        { plain = if needsBlock compact.plain then expanded.plain else compact.plain
-        , numbered = \start ->
-            let line = compact.numbered start
-            in if needsBlock line then expanded.numbered start else line
-        })
-    where
-    needsBlock line = String.length line > 88 || isMultiline line
-
 symbol :: E.Binop -> String
 symbol E.Mul = "×"
 symbol op = binopSymbol op
 
-parenthesise :: Boolean -> Rendered -> Rendered
+parenthesise :: forall hole. Boolean -> Doc hole -> Doc hole
 parenthesise true body = text "(" <> body <> text ")"
 parenthesise false body = body
 
-comma :: forall f. Foldable f => f Rendered -> Rendered
-comma = intercalate (text ", ")
+comma :: forall f hole. Foldable f => f (Doc hole) -> Doc hole
+comma = Join ", " <<< Array.fromFoldable
 
-tuple :: List Rendered -> Rendered
+tuple :: forall hole. List (Doc hole) -> Doc hole
 tuple elements = text "(" <> comma elements <> text (if List.length elements == 1 then ",)" else ")")
 
 -- These fragments are retained source syntax, not executed premises.
-source :: E.Expr -> Rendered
+source :: forall hole. E.Expr -> Doc hole
 source expression = text ("(" <> prettyP expression <> ")")
