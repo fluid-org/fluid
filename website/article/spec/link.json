@@ -1,5 +1,5 @@
 {
 	"program": "static/src/link.fld",
 	"fluidSrcPath": ["../src", "../lib"],
-	"linking": false
+	"linking": true
 }

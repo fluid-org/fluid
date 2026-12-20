@@ -1,9 +1,35 @@
+from dataclasses import dataclass
+
 from fluid.view import Link, MultiView
 
-temps: list[float] = [1.5, 2.25, 3.0]
-pairs: list[tuple[str, int]] = [("a", 1), ("b", 2)]
-counts: list[int] = [n for n in range(0, 100)]
+@dataclass
+class Row:
+  name: str
+  id: int
+  value: float
+
+rows: list[Row] = @doc("rows") [
+  Row("a", 1, 1.5), Row("b", 2, 2.25), Row("c", 3, 3.0), Row("x4", 4, 2.0),
+  Row("x5", 5, 2.5), Row("x6", 6, 3.0), Row("x7", 7, 3.5), Row("x8", 8, 4.0),
+  Row("x9", 9, 4.5), Row("x10", 10, 5.0), Row("x11", 11, 5.5), Row("x12", 12, 6.0),
+  Row("x13", 13, 6.5), Row("x14", 14, 7.0), Row("x15", 15, 7.5), Row("x16", 16, 8.0),
+  Row("x17", 17, 8.5), Row("x18", 18, 9.0), Row("x19", 19, 9.5), Row("x20", 20, 10.0),
+  Row("x21", 21, 10.5), Row("x22", 22, 11.0), Row("x23", 23, 11.5), Row("x24", 24, 12.0),
+  Row("x25", 25, 12.5), Row("x26", 26, 13.0), Row("x27", 27, 13.5), Row("x28", 28, 14.0),
+  Row("x29", 29, 14.5), Row("x30", 30, 15.0), Row("x31", 31, 15.5), Row("x32", 32, 16.0),
+  Row("x33", 33, 16.5), Row("x34", 34, 17.0), Row("x35", 35, 17.5), Row("x36", 36, 18.0),
+  Row("x37", 37, 18.5), Row("x38", 38, 19.0), Row("x39", 39, 19.5), Row("x40", 40, 20.0),
+  Row("x41", 41, 20.5), Row("x42", 42, 21.0), Row("x43", 43, 21.5), Row("x44", 44, 22.0),
+  Row("x45", 45, 22.5), Row("x46", 46, 23.0), Row("x47", 47, 23.5), Row("x48", 48, 24.0),
+  Row("x49", 49, 24.5), Row("x50", 50, 25.0), Row("x51", 51, 25.5), Row("x52", 52, 26.0),
+  Row("x53", 53, 26.5), Row("x54", 54, 27.0), Row("x55", 55, 27.5), Row("x56", 56, 28.0),
+  Row("x57", 57, 28.5), Row("x58", 58, 29.0), Row("x59", 59, 29.5), Row("x60", 60, 30.0)
+]
+
+floats: list[float] = [r.value for r in rows if r.id <= 3]
+pairs: list[tuple[str, int]] = [(r.name, r.id) for r in rows if r.id <= 2]
+ids: list[int] = [r.id for r in rows]
 
 MultiView([
-  f"""Values shown in tooltips: {Link(temps, "floats")}, {Link(pairs, "pairs")} and {Link(counts, "a long list")}."""
+  f"""Values shown in tooltips: {Link(floats, "floats")}, {Link(pairs, "pairs")} and {Link(ids, "a long list")}."""
 ])
