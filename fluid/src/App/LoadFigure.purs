@@ -3,7 +3,7 @@ module App.LoadFigure where
 import Prelude hiding (absurd)
 
 import App.CodeMirror (EditorView, addEditorView, dispatch, getContentsLength, update)
-import App.Fig (drawWhenLoaded)
+import App.Fig (drawFig)
 import App.Fig.Build (JsonOptions, figGraph, optionsFromJson)
 import Data.Argonaut.Core (Json)
 import Data.Argonaut.Decode (decodeJson)
@@ -20,7 +20,7 @@ import Module.Web (runWebT)
 import Util (type (×), Endo, error, orElse, whenever, (×))
 
 loadFigureSrc :: Json -> String -> String -> Effect Unit
-loadFigureSrc options divId fluidSrc = drawWhenLoaded divId load
+loadFigureSrc options divId fluidSrc = drawFig divId load
    where
    load = case decodeJson options :: Either JsonDecodeError JsonOptions of
       Left err -> error ("JSON decoding failed with " <> show err)
