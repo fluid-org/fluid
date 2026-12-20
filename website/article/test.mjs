@@ -67,9 +67,12 @@ export const main = async () => {
          await waitFor(page, "#fig-input-rows .table-cell")
          await checkCount(page, "#fig-input-rows .table-cell[class*='selected']", 0)
          await checkComputedStyle(page, link(1), "color", "rgb(0, 0, 0)")
-         // Fields id and value of first three rows
+         await checkComputedStyle(page, link(2), "borderBottomStyle", "none")
+         // Fields id and value of first three rows; other links on the same fields underlined
          await page.hover(link(1))
          await checkComputedStyle(page, link(1), "color", "rgb(0, 0, 255)")
+         await checkComputedStyle(page, link(2), "borderBottomStyle", "solid")
+         await checkComputedStyle(page, link(3), "borderBottomStyle", "solid")
          await checkCount(page, selected, 6)
          // Fields name and id of first two rows
          await page.hover(link(2))
