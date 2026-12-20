@@ -147,15 +147,15 @@ dispatchCommand (Explain { file, vertex, document, occurrence, at, showRefs, int
       let
          state = explanationState ev.g (visible ev)
          columns = if width > 0 then width else config.lineWidth
-         render g current =
-            let term = case vertex, selected of
-                   Just _, _ × Nil -> contractHidden g current (Hole (ValueRef selected))
-                   _, _ -> explainAt g current selected
-            in { root: reference term, output: renderExplanationTreeAtWidth columns style g current selected term }
+         render current position =
+            let term = case vertex, position of
+                   Just _, _ × Nil -> contractHidden ev.g current (Hole (ValueRef position))
+                   _, _ -> explainAt ev.g current position
+            in { root: reference term, output: renderExplanationTreeAtWidth columns style ev.g current position term }
       if interactive then do
-         lift (runSession ev.g state render)
+         lift (runSession ev.g state selected render)
          pure Nothing
-      else pure (Just (render ev.g state).output)
+      else pure (Just (render state selected).output)
    AsModule _ _ -> throw "Explaining modules is not supported"
 dispatchCommand (Build { specs, out, timing }) = do
    mkdir' out { recursive: true, mode: permsAll }

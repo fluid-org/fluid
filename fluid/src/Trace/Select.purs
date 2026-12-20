@@ -1,4 +1,4 @@
-module Trace.Select (parseValuePath, selectPosition) where
+module Trace.Select (parseValuePath, selectPosition, selectValuePath) where
 
 import Prelude
 
@@ -10,13 +10,14 @@ import Data.List (List(..), (:))
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Tuple (fst)
-import DepGraph (paths, positions)
+import DepGraph (DepGraph, paths, positions)
 import Eval (Eval, documentedAs)
 import Literal (Literal(..))
 import Parse (parseProgram)
 import Path (Path, Position, Step(..), Vertex(..))
 import SExpr as S
 import Util (MayFail, (×))
+import Val (Val)
 
 --turns string Path into Fluid internal Path
 --reuse Fluid's surface parser but accept only navigation with literal indices
@@ -41,15 +42,19 @@ parseValuePath selection = do
         Right (MatrixElement i j)
     indexStep _ = Left "--at indices must be non-negative integer literals or string keys"
 
+selectValuePath :: forall s. DepGraph Val s -> Vertex -> String -> MayFail Position
+selectValuePath g selected selection = do
+    path <- parseValuePath selection
+    case Map.lookup selected g.vals of
+        Just value | any (fst >>> (_ == path)) (positions (paths value)) -> Right (selected × path)
+        _ -> Left ("Value path does not exist: " <> selection)
+
 --resolve user-facing selection flags to the execution's vertex and path
 --duplicate documentation labels require an explicit zero-based occurrence index
 selectPosition :: Eval -> Maybe Vertex -> Maybe String -> Maybe Int -> String -> MayFail Position
 selectPosition ev vertex document occurrence selection = do
     selected <- selectVertex
-    path <- parseValuePath selection
-    case Map.lookup selected ev.g.vals of
-        Just value | any (fst >>> (_ == path)) (positions (paths value)) -> Right (selected × path)
-        _ -> Left ("Value path does not exist: " <> selection)
+    selectValuePath ev.g selected selection
     where
     selectVertex :: MayFail Vertex
     selectVertex = case vertex, document, occurrence of
