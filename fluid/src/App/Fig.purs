@@ -8,10 +8,10 @@ import App.Util.Selector (objArg, envVal, ViewSetter)
 import App.View (viewWithDoc)
 import App.View.ViewWithDoc (drawView)
 import App.View.Util (Direction(..), Fig, HTMLId, QueryResult, View)
-import App.View.Util.D3 (remove, rootSelect, setAttrs, setText)
+import App.View.Util.D3 (onFontsLoaded, remove, rootSelect, setAttrs, setText)
 import Bind (Var)
 import Control.Apply (lift2)
-import Data.Either (Either, either)
+import Data.Either (Either(..), either)
 import Data.Foldable (or)
 import Data.FunctorWithIndex (mapWithIndex)
 import Data.Map as Map
@@ -22,8 +22,9 @@ import Data.Set as Set
 import Data.Traversable (for_, sequence_)
 import Data.Tuple (fst)
 import Effect (Effect)
+import Effect.Aff (Aff, makeAff, nonCanceler, runAff_)
 import Effect.Class.Console (log)
-import Effect.Exception (Error, message)
+import Effect.Exception (message)
 import DepGraph (Labelling, VisibleGraph, bwd, fwd, mask, paths, selected)
 import Lattice (DepKind(..), 𝔹, botOf, erase)
 import Path (Vertex)
@@ -107,29 +108,32 @@ intermediates { inertι } ιs =
    where
    sel ι p inert = fromMaybe (false <$ inert) (Map.lookup p ι)
 
-drawFig :: HTMLId -> Fig -> Effect Unit
-drawFig divId fig = do
-   drawView arg { divId, suffix: str.output, view: viewWithDoc options str.output v } (selectOutput >>> redraw)
-   sequence_ $ unwrap ρ # mapWithKey \x u ->
-      drawView arg { divId: divId <> "-" <> str.input, suffix: x, view: viewWithDoc options x u } (selectInput x >>> redraw)
-   for_ (Map.keys fig.ι \\ Map.keys ι) \p -> rootSelect ("#" <> prefix <> "-" <> show p) >>= remove
-   sequence_ $ ι # mapWithIndex \p u ->
-      drawView arg { divId: prefix, suffix: show p, view: viewWithDoc options str.intermediate (map to𝕊 <$> u) }
-         (selectIntermediate p >>> redraw)
-   where
-   { v, ρ, ι } = selectionResult fig
-   arg = objArg
-   options = { rowFilter: fig.rowFilter }
-   redraw = (_ $ fig { ι = ι }) >>> drawFig divId
-   prefix = divId <> "-" <> str.intermediate
-
 -- Replace the placeholder shown during loading by the figure or the loading error
-drawLoaded :: HTMLId -> Either Error Fig -> Effect Unit
-drawLoaded divId = either failed loaded
+drawFig :: HTMLId -> Aff FigGraph -> Effect Unit
+drawFig divId graph = runAff_ (either failed loaded) (graph <* fontsLoaded)
    where
+   fontsLoaded = makeAff \k -> onFontsLoaded (k (Right unit)) $> nonCanceler
    placeholder = rootSelect ("#" <> divId <> " > .fig-loading")
    failed err = log (show err) *> void (placeholder >>= setAttrs [ classes [ "fig-error" ] ] >>= setText (message err))
-   loaded fig = drawFig divId fig *> (placeholder >>= remove)
+   loaded g = draw (figure g) *> (placeholder >>= remove)
+   prefix = divId <> "-" <> str.intermediate
+
+   draw :: Fig -> Effect Unit
+   draw fig = do
+      drawView objArg { divId, suffix: str.output, view: viewWithDoc options str.output v }
+         (selectOutput >>> redraw)
+      sequence_ $ unwrap ρ # mapWithKey \x u ->
+         drawView objArg { divId: divId <> "-" <> str.input, suffix: x, view: viewWithDoc options x u }
+            (selectInput x >>> redraw)
+      for_ (Map.keys fig.ι \\ Map.keys ι) \p -> rootSelect ("#" <> prefix <> "-" <> show p) >>= remove
+      sequence_ $ ι # mapWithIndex \p u ->
+         drawView objArg
+            { divId: prefix, suffix: show p, view: viewWithDoc options str.intermediate (map to𝕊 <$> u) }
+            (selectIntermediate p >>> redraw)
+      where
+      { v, ρ, ι } = selectionResult fig
+      options = { rowFilter: fig.rowFilter }
+      redraw = (_ $ fig { ι = ι }) >>> draw
 
 -- Forward query with backward query as its transpose
 type Queries = { fwd :: Endo (Labelling (Val 𝔹)), bwd :: Endo (Labelling (Val 𝔹)) }

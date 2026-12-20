@@ -3,29 +3,30 @@ module App.LoadFigure where
 import Prelude hiding (absurd)
 
 import App.CodeMirror (EditorView, addEditorView, dispatch, getContentsLength, update)
-import App.Fig (drawLoaded)
-import App.Fig.Build (JsonOptions, loadFig, optionsFromJson)
+import App.Fig (drawFig)
+import App.Fig.Build (JsonOptions, figGraph, optionsFromJson)
 import Data.Argonaut.Core (Json)
 import Data.Argonaut.Decode (decodeJson)
 import Data.Argonaut.Decode.Error (JsonDecodeError)
 import Data.Array (head, last)
 import Data.Either (Either(..))
+import Data.Maybe (Maybe(..))
 import Data.String (split, Pattern(..))
 import Effect (Effect)
-import Effect.Aff (launchAff_, runAff_)
+import Effect.Aff (launchAff_)
 import Effect.Class (liftEffect)
 import File (File(..), emptyFileCxt, loadFileFromPath, withRoots)
 import Module.Web (runWebT)
 import Util (type (×), Endo, error, orElse, whenever, (×))
 
 loadFigureSrc :: Json -> String -> String -> Effect Unit
-loadFigureSrc options divId fluidSrc = runAff_ (drawLoaded divId) load
+loadFigureSrc options divId fluidSrc = drawFig divId load
    where
    load = case decodeJson options :: Either JsonDecodeError JsonOptions of
       Left err -> error ("JSON decoding failed with " <> show err)
       Right spec -> do
          let figSpec@{ fluidSrcPaths } = optionsFromJson spec
-         runWebT emptyFileCxt (withRoots fluidSrcPaths (loadFig figSpec fluidSrc))
+         runWebT emptyFileCxt (withRoots fluidSrcPaths (figGraph Nothing figSpec fluidSrc))
 
 loadCode :: String -> Effect Unit
 loadCode file = launchAff_ do

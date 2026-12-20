@@ -150,6 +150,12 @@ export function dimensions (sel) {
    }
 }
 
+export function onFontsLoaded (k) {
+   return () => {
+      document.fonts.ready.then(() => k())
+   }
+}
+
 export function isEmpty (sel) {
    return () => {
       return sel.empty()

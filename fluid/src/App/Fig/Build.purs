@@ -2,10 +2,9 @@ module App.Fig.Build where
 
 import Prelude
 
-import App.Fig (figure)
 import App.Fig.Graph (FigGraph, str)
 import App.Util.Selector (eachElement, envVal, field, none, select, sel𝔹, valOf, (>.>))
-import App.View.Util (Fig, Filter, Options)
+import App.View.Util (Filter, Options)
 import Data.Array as A
 import Data.DateTime.Instant (unInstant)
 import Data.Foldable (foldr, for_)
@@ -87,6 +86,3 @@ figGraphTimed file { linking, ignoreInputs, rowFilter } fluidSrc = do
       } × { evaluate: evaluated - started, materialise: materialised - evaluated, vertices: g.size }
    where
    clock = liftEffect (now <#> unInstant >>> unwrap)
-
-loadFig :: forall m. MonadProgram m => Options -> String -> m Fig
-loadFig options fluidSrc = figure <$> figGraph Nothing options fluidSrc
