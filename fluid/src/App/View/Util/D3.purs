@@ -122,6 +122,8 @@ foreign import xAxis :: forall a r. { x :: a -> Number | r } -> Number -> Nullab
 foreign import yAxis :: forall a r. { y :: a -> Number | r } -> Number -> Nullable (Array Number) -> Nullable Int -> Selection -> Effect Selection
 foreign import numericXAxis :: Endo Number -> Selection -> Effect Selection
 foreign import numericYAxis :: Endo Number -> Selection -> Effect Selection
+-- Run action once fonts requested by page so far have loaded
+foreign import onFontsLoaded :: Effect Unit -> Effect Unit
 foreign import isEmpty :: Selection -> Effect Boolean
 foreign import dimensions :: Selection -> Effect (Dimensions Int)
 foreign import textDimensions :: String -> String -> Dimensions Int

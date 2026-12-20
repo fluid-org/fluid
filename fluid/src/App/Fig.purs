@@ -8,10 +8,10 @@ import App.Util.Selector (objArg, envVal, ViewSetter)
 import App.View (viewWithDoc)
 import App.View.ViewWithDoc (drawView)
 import App.View.Util (Direction(..), Fig, HTMLId, QueryResult, View)
-import App.View.Util.D3 (remove, rootSelect, setAttrs, setText)
+import App.View.Util.D3 (onFontsLoaded, remove, rootSelect, setAttrs, setText)
 import Bind (Var)
 import Control.Apply (lift2)
-import Data.Either (Either, either)
+import Data.Either (Either(..), either)
 import Data.Foldable (or)
 import Data.FunctorWithIndex (mapWithIndex)
 import Data.Map as Map
@@ -22,6 +22,7 @@ import Data.Set as Set
 import Data.Traversable (for_, sequence_)
 import Data.Tuple (fst)
 import Effect (Effect)
+import Effect.Aff (Aff, makeAff, nonCanceler, runAff_)
 import Effect.Class.Console (log)
 import Effect.Exception (Error, message)
 import DepGraph (Labelling, VisibleGraph, bwd, fwd, mask, paths, selected)
@@ -122,6 +123,12 @@ drawFig divId fig = do
    options = { rowFilter: fig.rowFilter }
    redraw = (_ $ fig { ι = ι }) >>> drawFig divId
    prefix = divId <> "-" <> str.intermediate
+
+-- Wait for fonts, since drawing measures text
+drawWhenLoaded :: HTMLId -> Aff Fig -> Effect Unit
+drawWhenLoaded divId fig = runAff_ (drawLoaded divId) (fig <* fontsLoaded)
+   where
+   fontsLoaded = makeAff \k -> onFontsLoaded (k (Right unit)) $> nonCanceler
 
 -- Replace the placeholder shown during loading by the figure or the loading error
 drawLoaded :: HTMLId -> Either Error Fig -> Effect Unit
