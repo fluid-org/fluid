@@ -120,16 +120,18 @@ drawFig divId graph = runAff_ (either failed loaded) (graph <* fontsLoaded)
 
    draw :: Fig -> Effect Unit
    draw fig = do
-      drawView arg { divId, suffix: str.output, view: viewWithDoc options str.output v } (selectOutput >>> redraw)
+      drawView objArg { divId, suffix: str.output, view: viewWithDoc options str.output v }
+         (selectOutput >>> redraw)
       sequence_ $ unwrap ρ # mapWithKey \x u ->
-         drawView arg { divId: divId <> "-" <> str.input, suffix: x, view: viewWithDoc options x u } (selectInput x >>> redraw)
+         drawView objArg { divId: divId <> "-" <> str.input, suffix: x, view: viewWithDoc options x u }
+            (selectInput x >>> redraw)
       for_ (Map.keys fig.ι \\ Map.keys ι) \p -> rootSelect ("#" <> prefix <> "-" <> show p) >>= remove
       sequence_ $ ι # mapWithIndex \p u ->
-         drawView arg { divId: prefix, suffix: show p, view: viewWithDoc options str.intermediate (map to𝕊 <$> u) }
+         drawView objArg
+            { divId: prefix, suffix: show p, view: viewWithDoc options str.intermediate (map to𝕊 <$> u) }
             (selectIntermediate p >>> redraw)
       where
       { v, ρ, ι } = selectionResult fig
-      arg = objArg
       options = { rowFilter: fig.rowFilter }
       redraw = (_ $ fig { ι = ι }) >>> draw
 
