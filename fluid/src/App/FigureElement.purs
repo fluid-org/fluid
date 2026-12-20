@@ -20,7 +20,6 @@ main = defineElement "fluid-figure" \element -> do
    check (divId /= "") "Id missing from fluid-figure element"
    graph <- getAttribute "graph" element >>= orElse "Graph attribute missing from fluid-figure element"
    figure <- rootSelect ("#" <> divId)
-   -- data pane written in page takes precedence
    noPane <- figure # select ("#" <> inputsId divId) >>= isEmpty
    when noPane $ void $
       figure # create Div [ "id" ↦ inputsId divId, classes [ "data-pane", "data-pane-column" ] ]

@@ -124,7 +124,6 @@ drawFig divId fig = do
    redraw = (_ $ fig { ι = ι }) >>> drawFig divId
    prefix = divId <> "-" <> str.intermediate
 
--- Wait for fonts, since drawing measures text
 drawWhenLoaded :: HTMLId -> Aff Fig -> Effect Unit
 drawWhenLoaded divId fig = runAff_ (drawLoaded divId) (fig <* fontsLoaded)
    where
