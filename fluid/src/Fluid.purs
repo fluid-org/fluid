@@ -27,6 +27,7 @@ import Effect.Class (liftEffect)
 import Effect.Class.Console (log, logShow)
 import Eval (evalProgram, visible)
 import File (File(..), Folder(..), emptyFileCxt, fileCxtIn, loadFile, loadManifest, modulePath, withClasses, withRoots)
+import Fluid.Interactive (runSession)
 import Classes (ClassTable)
 import Data.Map (Map)
 import Module (Config, ParseFailure(..), loadTopLevel, prepConfig, prepModule)
@@ -51,7 +52,7 @@ import SExpr (Import(..)) as S
 import Trace (TraceRef(..))
 import Trace.Explain (contractHidden, explainAt, explanationState)
 import Trace.Select (selectPosition)
-import Trace.Term (TraceTerm(..))
+import Trace.Term (TraceTerm(..), reference)
 import Util (type (×), orElse, orThrow, throw, withMsg, (×))
 import Val (valAt)
 
@@ -78,6 +79,7 @@ type ExplainArgs =
    , occurrence :: Maybe Int
    , at :: String
    , showRefs :: Boolean
+   , interactive :: Boolean
    }
 
 data Command = Parse_ FileArgs | Check FileArgs | Evaluate FileArgs | Trace_ FileArgs | Explain ExplainArgs | Build BuildArgs | Manifest (NonEmptyList String)
@@ -105,7 +107,8 @@ parseExplainArgs = ado
    occurrence <- optional (option int (long "occurrence" <> metavar "N" <> help "Zero-based occurrence of a repeated documentation label"))
    at <- strOption (long "at" <> metavar "PATH" <> value "" <> help "Value path, e.g. [0][1], [2,2], [\"key\"] or .field; indices are zero-based")
    showRefs <- switch (long "show-refs" <> help "Show trace references for premises, operations and suppressed executions")
-   in { file, vertex, document, occurrence, at, showRefs }
+   interactive <- switch (long "interactive" <> help "Start an interactive explanation session")
+   in { file, vertex, document, occurrence, at, showRefs, interactive }
 
 parseManifest :: Parser (NonEmptyList String)
 parseManifest = some (strArgument (metavar "DIR" <> help "Directory to write manifests under"))
@@ -135,18 +138,24 @@ dispatchCommand (Trace_ args) = report args $ stages args case _ of
    AsProgram { e, inputs, classes } -> Just <<< renderTrace <$> evalProgram inputs classes e
    AsModule _ _ -> throw "Tracing modules is not supported"
 
-dispatchCommand (Explain { file, vertex, document, occurrence, at, showRefs }) = report file $ stages file case _ of
+dispatchCommand (Explain { file, vertex, document, occurrence, at, showRefs, interactive }) = report file $ stages file case _ of
    AsProgram { e, inputs, classes } -> do
       ev <- evalProgram inputs classes e
       selected <- orThrow (selectPosition ev vertex document occurrence at)
-      style <- liftEffect (referenceStyle showRefs)
+      style <- liftEffect (referenceStyle (showRefs || interactive))
       width <- liftEffect stdoutColumns
       let
          state = explanationState ev.g (visible ev)
-         term = case vertex, selected of
-            Just _, _ × Nil -> contractHidden ev.g state (Hole (ValueRef selected))
-            _, _ -> explainAt ev.g state selected
-      pure (Just (renderExplanationTreeAtWidth (if width > 0 then width else config.lineWidth) style ev.g state selected term))
+         columns = if width > 0 then width else config.lineWidth
+         render g current =
+            let term = case vertex, selected of
+                   Just _, _ × Nil -> contractHidden g current (Hole (ValueRef selected))
+                   _, _ -> explainAt g current selected
+            in { root: reference term, output: renderExplanationTreeAtWidth columns style g current selected term }
+      if interactive then do
+         lift (runSession ev.g state render)
+         pure Nothing
+      else pure (Just (render ev.g state).output)
    AsModule _ _ -> throw "Explaining modules is not supported"
 dispatchCommand (Build { specs, out, timing }) = do
    mkdir' out { recursive: true, mode: permsAll }
