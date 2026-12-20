@@ -24,7 +24,7 @@ import Data.Tuple (fst)
 import Effect (Effect)
 import Effect.Aff (Aff, makeAff, nonCanceler, runAff_)
 import Effect.Class.Console (log)
-import Effect.Exception (Error, message)
+import Effect.Exception (message)
 import DepGraph (Labelling, VisibleGraph, bwd, fwd, mask, paths, selected)
 import Lattice (DepKind(..), 𝔹, botOf, erase)
 import Path (Vertex)
@@ -124,18 +124,14 @@ drawFig divId fig = do
    redraw = (_ $ fig { ι = ι }) >>> drawFig divId
    prefix = divId <> "-" <> str.intermediate
 
-drawWhenLoaded :: HTMLId -> Aff Fig -> Effect Unit
-drawWhenLoaded divId fig = runAff_ (drawLoaded divId) (fig <* fontsLoaded)
+-- Replace the placeholder shown during loading by the figure or the loading error
+drawWhenLoaded :: HTMLId -> Aff FigGraph -> Effect Unit
+drawWhenLoaded divId graph = runAff_ (either failed loaded) (graph <* fontsLoaded)
    where
    fontsLoaded = makeAff \k -> onFontsLoaded (k (Right unit)) $> nonCanceler
-
--- Replace the placeholder shown during loading by the figure or the loading error
-drawLoaded :: HTMLId -> Either Error Fig -> Effect Unit
-drawLoaded divId = either failed loaded
-   where
    placeholder = rootSelect ("#" <> divId <> " > .fig-loading")
    failed err = log (show err) *> void (placeholder >>= setAttrs [ classes [ "fig-error" ] ] >>= setText (message err))
-   loaded fig = drawFig divId fig *> (placeholder >>= remove)
+   loaded g = drawFig divId (figure g) *> (placeholder >>= remove)
 
 -- Forward query with backward query as its transpose
 type Queries = { fwd :: Endo (Labelling (Val 𝔹)), bwd :: Endo (Labelling (Val 𝔹)) }

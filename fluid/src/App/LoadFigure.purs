@@ -4,12 +4,13 @@ import Prelude hiding (absurd)
 
 import App.CodeMirror (EditorView, addEditorView, dispatch, getContentsLength, update)
 import App.Fig (drawWhenLoaded)
-import App.Fig.Build (JsonOptions, loadFig, optionsFromJson)
+import App.Fig.Build (JsonOptions, figGraph, optionsFromJson)
 import Data.Argonaut.Core (Json)
 import Data.Argonaut.Decode (decodeJson)
 import Data.Argonaut.Decode.Error (JsonDecodeError)
 import Data.Array (head, last)
 import Data.Either (Either(..))
+import Data.Maybe (Maybe(..))
 import Data.String (split, Pattern(..))
 import Effect (Effect)
 import Effect.Aff (launchAff_)
@@ -25,7 +26,7 @@ loadFigureSrc options divId fluidSrc = drawWhenLoaded divId load
       Left err -> error ("JSON decoding failed with " <> show err)
       Right spec -> do
          let figSpec@{ fluidSrcPaths } = optionsFromJson spec
-         runWebT emptyFileCxt (withRoots fluidSrcPaths (loadFig figSpec fluidSrc))
+         runWebT emptyFileCxt (withRoots fluidSrcPaths (figGraph Nothing figSpec fluidSrc))
 
 loadCode :: String -> Effect Unit
 loadCode file = launchAff_ do
