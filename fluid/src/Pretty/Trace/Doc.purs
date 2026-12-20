@@ -21,6 +21,7 @@ data Doc hole
     | Append (Doc hole) (Doc hole)
     | Join String (Array (Doc hole))
     | Grouping (Doc hole)
+    | Infix (Doc hole) String (Doc hole)
     | Body (Doc hole)
     | CalleeBody (Doc hole)
     | Delimited String String (Array (Doc hole))
@@ -89,7 +90,17 @@ render style columns label doc = case layout columns columns doc of
                     let before = prefix <> characters separator
                     in before <> layout width (remaining width available before) part)
                 (layout width available head) tail
-        Grouping body -> parentheses (layout width (available - 2) body)
+        Grouping body -> parentheses (finishGrouping (layout width (available - 2) body))
+        Infix left operator right ->
+            let
+                lhs@(Layout result) = layout width available left
+                separator = characters (operator <> " ")
+                inner = width - config.indentation
+            in case result.width of
+                Nothing -> lhs <> block (separator <> layout inner (remaining inner inner separator) right)
+                Just _ ->
+                    let prefix = lhs <> characters " " <> separator
+                    in prefix <> layout width (remaining width available prefix) right
         Body body -> block (layout (width - config.indentation) (width - config.indentation) body)
         CalleeBody body ->
             let
@@ -113,7 +124,8 @@ render style columns label doc = case layout columns columns doc of
             ReusedRefs, _, _ -> layout width available body
             _, Unmarked, _ -> layout width available body
             _, Operation, Grouping grouped ->
-                parentheses (annotate ref 2 (Bracketed ref) (layout width (available - String.length (refName ref) - 4) grouped))
+                parentheses (annotate ref 2 (Bracketed ref)
+                    (finishGrouping (layout width (available - String.length (refName ref) - 4) grouped)))
             _, Operation, _ ->
                 annotate ref 2 (Bracketed ref) (layout width (available - String.length (refName ref) - 2) body)
             _, Suffix, _ ->
@@ -184,6 +196,10 @@ characters value = Layout
 
 parentheses :: Layout -> Layout
 parentheses body = characters "(" <> body <> characters ")"
+
+finishGrouping :: Layout -> Layout
+finishGrouping body@(Layout result) =
+    if isNothing result.width then body <> characters "\n" else body
 
 block :: Layout -> Layout
 block (Layout body) = Layout

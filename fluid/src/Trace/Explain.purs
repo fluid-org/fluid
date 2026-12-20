@@ -4,7 +4,7 @@ import Prelude
 import Control.Monad.Rec.Class (Step(..), tailRecM)
 import Control.Monad.State (State, execState, gets, modify_)
 import Data.Either (Either(..))
-import Data.Foldable (or)
+import Data.Foldable (foldl, or)
 import Data.List (List(..))
 import Data.Map (Map)
 import Data.Map as Map
@@ -20,12 +20,24 @@ import Util (MayFail, (×))
 import Util.Map (get)
 
 type ExplanationState =
-   { visible :: Set Vertex
-   , containsVisible :: Map Vertex Boolean
-   }
+    { visible :: Set Vertex
+    , containsVisible :: Map Vertex Boolean
+    , calleeBodies :: Set Vertex
+    , openedCallees :: Set Vertex
+    }
 
 explanationState :: forall f s. DepGraph f s -> Set Vertex -> ExplanationState
-explanationState g visible = { visible, containsVisible: computeContainsVisible g visible }
+explanationState g visible =
+    { visible
+    , containsVisible: computeContainsVisible g visible
+    , calleeBodies: foldl collectCalleeBody Set.empty (Map.values g.traces)
+    , openedCallees: Set.empty
+    }
+    where
+    collectCalleeBody bodies = case _ of
+        Tr.ExprTrace (Tr.App (Tr.Closure _ _ (Tr.StmtRef a))) -> Set.insert a bodies
+        Tr.AppTrace (Tr.Closure _ _ (Tr.StmtRef a)) -> Set.insert a bodies
+        _ -> bodies
 
 --traverses traces, memoised results
 --traverse_ over larger vertex sets overflowed JS stack:
@@ -181,4 +193,25 @@ setVertexVisibility makeVisible g state a = case Map.member a g.vals, Map.member
     true, false -> Left ("Vertex #" <> show a <> " has no trace")
     true, true ->
         if Set.member a state.visible == makeVisible then Right state
-        else Right (explanationState g ((if makeVisible then Set.insert else Set.delete) a state.visible))
+        else
+            let visible = (if makeVisible then Set.insert else Set.delete) a state.visible
+            in Right (state { visible = visible, containsVisible = computeContainsVisible g visible })
+
+
+expandCalleeBody :: forall f s. DepGraph f s -> ExplanationState -> Vertex -> MayFail ExplanationState
+expandCalleeBody = setCalleeBodyOpen true
+
+contractCalleeBody :: forall f s. DepGraph f s -> ExplanationState -> Vertex -> MayFail ExplanationState
+contractCalleeBody = setCalleeBodyOpen false
+
+setCalleeBodyOpen :: forall f s. Boolean -> DepGraph f s -> ExplanationState -> Vertex -> MayFail ExplanationState
+setCalleeBodyOpen open g state a = case Map.lookup a g.traces of
+    Just (Tr.StmtTrace _) ->
+        if Set.member a state.calleeBodies then
+        let change = if open then Set.insert else Set.delete
+        in Right (state { openedCallees = change a state.openedCallees })
+        else Left ("Vertex #" <> show a <> " is not a callee body root")
+    Just _ -> Left ("Vertex #" <> show a <> " has no statement trace")
+    Nothing ->
+        if Map.member a g.vals then Left ("Vertex #" <> show a <> " has no statement trace")
+        else Left ("No vertex #" <> show a)

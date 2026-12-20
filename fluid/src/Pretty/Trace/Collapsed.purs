@@ -218,12 +218,13 @@ explanationDoc multiline binding renderHole state = case _ of
             parenthesise (context > 5)
                 (text (prettyP (E.DictComp key value qualifiers)) <> executionText execution)
 
-    executionText term = executionRegion " " (text " " <> _) term
+    executionText term = executionRegion false " " (text " " <> _) term
 
     applicationText context = case _ of
         Tr.Closure function arguments body ->
             parenthesise (context > 10)
-                (call function arguments <> executionRegion " " calleeBody body)
+                (call function arguments <>
+                    executionRegion (isCalleeExplicitlyOpen (reference body)) " " calleeBody body)
         -- Fluid desugars infix |quot| into this primitive application.
         Tr.Primitive "quot" _ (left : right : Nil) ->
             binary context (Binary E.FloorDiv) "quot" left right
@@ -247,11 +248,20 @@ explanationDoc multiline binding renderHole state = case _ of
         | multiline = Delimited open close (Array.fromFoldable elements)
         | otherwise = text open <> comma elements <> text close
 
-    iteration term = executionRegion "" identity term
+    iteration term = executionRegion false "" identity term
 
-    executionRegion spacing layout term =
-        if containsVisible state (reference term) then text (spacing <> "▽") <> layout (render 0 term)
-        else text spacing <> Region Suffix (reference term) (text "▷")
+    isCalleeExplicitlyOpen :: Tr.TraceRef -> Boolean
+    isCalleeExplicitlyOpen = case _ of
+        Tr.StmtRef a -> Set.member a state.openedCallees
+        Tr.ValueRef _ -> false
+
+    executionRegion explicitlyOpen spacing layout term =
+        let
+            ref = reference term
+            marker = if explicitlyOpen then Region Suffix ref (text "▽") else text "▽"
+        in text spacing <>
+            if explicitlyOpen || containsVisible state ref then marker <> layout (render 0 term)
+            else Region Suffix ref (text "▷")
 
     indexText (Rule ref (Tr.ExprTrace (Tr.TupleLiteral indices))) = Region Operation ref (comma (render 0 <$> indices))
     indexText term = render 0 term
@@ -265,8 +275,10 @@ explanationDoc multiline binding renderHole state = case _ of
             rightContext = case assoc op of
                 AssocRight -> priority
                 _ -> priority + 1
+            lhs = render leftContext left
+            rhs = render rightContext right
         in parenthesise (context > priority)
-            (render leftContext left <> text (" " <> operator <> " ") <> render rightContext right)
+            (if multiline then Infix lhs operator rhs else lhs <> text (" " <> operator <> " ") <> rhs)
 
     shortCircuit context op operator left skipped =
         parenthesise (context > precedence op)
