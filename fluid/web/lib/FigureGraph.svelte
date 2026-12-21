@@ -1,8 +1,11 @@
 <script lang="ts">
-	import { loadFigureGraph } from '../../output-es/App.LoadFigureGraph';
-	import FigureContainer from './FigureContainer.svelte';
+	import { onMount } from 'svelte';
+	import { main } from '../../output-es/App.FigureElement';
+	import './view-styles.css';
 
 	let { graph } = $props();
+
+	onMount(main);
 </script>
 
-<FigureContainer draw={(divId) => loadFigureGraph(divId)(graph)()} />
+<fluid-figure id="fig" {graph}></fluid-figure>

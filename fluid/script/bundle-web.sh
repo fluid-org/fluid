@@ -16,5 +16,6 @@ yarn purs-backend-es bundle-app --no-build --main App.FigureElement --to "$WEB_R
 cat web/lib/view-styles.css "$ROBOTO/latin-300.css" "$ROBOTO/latin-500.css" "$FIRA_CODE/400.css" \
    "../$WEBSITE_SHARED/assets/css/styles.css" > "$WEB_ROOT/fluid.css"
 cp "$ROBOTO"/files/roboto-latin-{300,500}-normal.woff* "$FIRA_CODE"/files/fira-code-*-400-normal.woff* "$WEB_ROOT/files"
+cp web/lib/view-styles.css "$WEB_ROOT/fluid-figure.css"
 cp "$ROBOTO/LICENSE" "$WEB_ROOT/files/LICENSE-roboto"
 cp "$FIRA_CODE/LICENSE" "$WEB_ROOT/files/LICENSE-fira-code"
