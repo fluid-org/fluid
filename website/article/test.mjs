@@ -41,6 +41,24 @@ export const main = async () => {
       }
    ])
 
+   await testURL("colours", [
+      async page => {
+         const chart = n => `#fig-output > svg:nth-of-type(${n})`
+         await waitFor(page, `${chart(2)} circle.linechart-point`)
+         // Data plot has 14 points and 13 segments, so the trend plot starts at the 15th point and 14th segment
+         const checkColours = async (n, data, trend) => {
+            await checkAttribute(page, `${chart(n)} circle.linechart-point:nth-of-type(1)`, "fill", data)
+            await checkAttribute(page, `${chart(n)} circle.linechart-point:nth-of-type(15)`, "fill", trend)
+            await checkAttribute(page, `${chart(n)} path.linechart-segment:nth-of-type(1)`, "stroke", data)
+            await checkAttribute(page, `${chart(n)} path.linechart-segment:nth-of-type(14)`, "stroke", trend)
+            await checkAttribute(page, `${chart(n)} g.legend-entry:nth-of-type(1) circle`, "fill", data)
+            await checkAttribute(page, `${chart(n)} g.legend-entry:nth-of-type(2) circle`, "fill", trend)
+         }
+         await checkColours(1, "#fbb4ae", "#b3cde3")
+         await checkColours(2, "#984ea3", "#000000")
+      }
+   ])
+
    // Convolution: 5×5 output matrix
    const rows = 5, cols = 5
    await testURL("convolution", [

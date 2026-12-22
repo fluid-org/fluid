@@ -1,0 +1,24 @@
+from fluid.view import Dimensions, LineChart, LinePlot, MultiView, Point, TickLabels, Default, Scales, Auto, default_ticks, Colours, default_colours, PlotColours
+
+data: list[tuple[float, float]] = [(1958.2027, 315.71), (1965.0411, 320.04), (1970.125, 325.68), (1975.375, 331.15), (1980.2083, 338.29), (1985.5417, 345.8), (1990.0417, 353.94), (1995.7083, 361.88), (2000.2917, 369.5), (2005.625, 379.28), (2010.0417, 388.45), (2015.375, 401.3), (2020.125, 413.42), (2024.9167, 422.38)]
+
+trend: list[tuple[float, float]] = [(1958.2027, 311.0), (2024.9167, 424.0)]
+
+def chart(caption: str, colours: Colours) -> LineChart:
+  return LineChart(
+    size=Dimensions(width=450, height=285),
+    tickLabels=TickLabels(x=Default(), y=Default()),
+    caption=caption,
+    scales=Scales(x=Auto(), y=Auto()),
+    ticks=default_ticks,
+    colours=colours,
+    plots=[
+      LinePlot(name="Data", points=[Point(x=x, y=y) for (x, y) in data]),
+      LinePlot(name="Trend", points=[Point(x=x, y=y) for (x, y) in trend])
+    ]
+  )
+
+MultiView([
+  chart("Pastel1", default_colours),
+  chart("PlotColours, Trend listed before Data", PlotColours([("Trend", "#000000"), ("Data", "#984ea3")]))
+])

@@ -79,6 +79,20 @@ class Ticks:
 default_ticks: Ticks = Ticks(x=AxisTicks(AutoTicks(), AutoFormat()), y=AxisTicks(AutoTicks(), AutoFormat()))
 
 @dataclass
+class Colours:
+  pass
+
+@dataclass
+class Pastel1(Colours):
+  pass
+
+@dataclass
+class PlotColours(Colours):
+  colours: list[tuple[str, str]]
+
+default_colours: Colours = Pastel1()
+
+@dataclass
 class Dimensions:
   width: int
   height: int
@@ -132,6 +146,7 @@ class LineChart(View):
   caption: str
   scales: Scales
   ticks: Ticks
+  colours: Colours
   plots: list[LinePlot]
 
 @dataclass
