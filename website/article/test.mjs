@@ -1,6 +1,6 @@
 import {
-   checkAttribute, checkAttributeContains, checkComputedStyle, checkCount, checkCountAtLeast,
-   checkTextContent, checkTopmost, click, clickToggle, dispatchMouseDown, testURL, waitFor
+   checkAlignment, checkAttribute, checkAttributeContains, checkComputedStyle, checkCount, checkCountAtLeast,
+   checkTextContent, checkTopmost, checkWidthApprox, click, clickToggle, dispatchMouseDown, testURL, waitFor
 } from "@fluid-org/fluid/script/webtest-lib.mjs"
 
 export const main = async () => {
@@ -38,6 +38,47 @@ export const main = async () => {
          await checkTicks(2, "y", ["0.75", "1.00", "1.25"])
          await checkTicks(3, "x", years)
          await checkTicks(3, "y", ["320", "340", "360", "380", "400", "420"])
+      }
+   ])
+
+   await testURL("link", [
+      async page => {
+         const link = n => `#fig-output .para-text text.link:nth-of-type(${n})`
+         const checkLink = async (n, label, title) => {
+            await checkTextContent(page, link(n), label)
+            await checkAttribute(page, link(n), "title", title)
+         }
+         await checkLink(1, "floats", "[1.5, 2.25, 3.0]")
+         await checkLink(2, "pairs", `[("a", 1), ("b", 2)]`)
+         // 60 ids print to more than 200 characters, so are cut there
+         const ids = `[${Array.from({ length: 60 }, (_, n) => n + 1).join(", ")}]`
+         await checkLink(3, "a long list", `${ids.slice(0, 200)}…`)
+      },
+      async page => {
+         // Figure in text column of 800 pixels, with paragraph aligned to heading
+         await waitFor(page, "#fig-output .para-text")
+         await checkWidthApprox(page, "#grid > div.flex-left-align:last-child", 800)
+         await checkAlignment(page, "#grid h3", "#fig-output .para-text", "left")
+      },
+      async page => {
+         const link = n => `#fig-output .para-text text.link:nth-of-type(${n})`
+         const selected = "#fig-input-rows .table-cell.selected-primary-transient"
+         await clickToggle(page)
+         await waitFor(page, "#fig-input-rows .table-cell")
+         await checkCount(page, "#fig-input-rows .table-cell[class*='selected']", 0)
+         await checkComputedStyle(page, link(1), "color", "rgb(0, 0, 0)")
+         await checkComputedStyle(page, link(2), "borderBottomStyle", "none")
+         // Fields id and value of first three rows; other links on the same fields underlined
+         await page.hover(link(1))
+         await checkComputedStyle(page, link(1), "color", "rgb(0, 0, 255)")
+         await checkComputedStyle(page, link(2), "borderBottomStyle", "solid")
+         await checkComputedStyle(page, link(3), "borderBottomStyle", "solid")
+         await checkCount(page, selected, 6)
+         // Fields name and id of first two rows
+         await page.hover(link(2))
+         await checkComputedStyle(page, link(2), "color", "rgb(0, 0, 255)")
+         await checkComputedStyle(page, link(1), "color", "rgb(0, 0, 0)")
+         await checkCount(page, selected, 4)
       }
    ])
 
