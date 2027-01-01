@@ -5,15 +5,15 @@ import Test.Util.Suite (TestSpec)
 misc_cases :: Array TestSpec
 misc_cases =
    [ { file: "arithmetic.fld", fwd_expect: "42" }
-   , { file: "dependence/collapsed/sq_sum.fld", fwd_expect: "9" }
-   , { file: "dependence/collapsed/sq_sum_argument.fld", fwd_expect: "9" }
-   , { file: "dependence/collapsed/sq_sum_body.fld", fwd_expect: "9" }
-   , { file: "dependence/collapsed/relu.fld", fwd_expect: "0" }
-   , { file: "dependence/collapsed/relu_nonnegative.fld", fwd_expect: "(1, 0)" }
-   , { file: "dependence/collapsed/relu_condition.fld", fwd_expect: "0" }
-   , { file: "dependence/collapsed/relu_condition_nonnegative.fld", fwd_expect: "1" }
-   , { file: "dependence/collapsed/conditional_chain.fld", fwd_expect: "1" }
-   , { file: "dependence/collapsed/conditional_no_else.fld", fwd_expect: "1" }
+   , { file: "dependence/explanation/sq_sum.fld", fwd_expect: "9" }
+   , { file: "dependence/explanation/sq_sum_argument.fld", fwd_expect: "9" }
+   , { file: "dependence/explanation/sq_sum_body.fld", fwd_expect: "9" }
+   , { file: "dependence/explanation/relu.fld", fwd_expect: "0" }
+   , { file: "dependence/explanation/relu_nonnegative.fld", fwd_expect: "(1, 0)" }
+   , { file: "dependence/explanation/relu_condition.fld", fwd_expect: "0" }
+   , { file: "dependence/explanation/relu_condition_nonnegative.fld", fwd_expect: "1" }
+   , { file: "dependence/explanation/conditional_chain.fld", fwd_expect: "1" }
+   , { file: "dependence/explanation/conditional_no_else.fld", fwd_expect: "1" }
    , { file: "array.fld", fwd_expect: "(0, (3, 3))" }
    , { file: "assert_implicit.fld", fwd_expect: "10" }
    , { file: "bare_return.fld", fwd_expect: "None" }

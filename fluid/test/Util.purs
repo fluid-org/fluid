@@ -1,6 +1,6 @@
 module Test.Util where
 
-import Prelude hiding (absurd, compare)
+import Prelude hiding (absurd, compare, compose)
 
 import App.Util (SelStates, SelectionType(..), Selector, SetSel, getPersistent, unselected)
 import App.Util.Selector (ObjArg, objArg)
@@ -26,11 +26,11 @@ import Module (Config, prepConfig, throwParseFailure)
 import Parse (parseProgram)
 import Path (Path, Vertex)
 import Pretty (class Pretty, compare, prettyP)
-import Pretty.Trace.Collapsed (renderCollapsed)
+import Pretty.Trace.Collapsed (renderExplanationTree)
 import SExpr (Stmt) as SE
 import Test.Benchmark.Util (BenchRow, benchmark, divRow, recordDepGraphSize, recordVisibleGraphSize)
 import Test.Util.Debug (timing)
-import Trace.Explain (explainAt, explanationState)
+import Explanation.Compose (compose)
 import Util (type (×), AffError, EffectError, assertWith, check, error, log', throw, throwLeft, withMsg, (!), (×))
 import Util.Map (get, maplet)
 import Val (class MonadProgram, Val, ValWithDoc(..), moduleStore, val, valAt)
@@ -67,11 +67,11 @@ data VertexSpec
    | Doc VertexSpec
 
 -- Dependence queries use showDeps: data ⸨ ⸩, control ⟪ ⟫.
--- Collapsed queries explain a visible value.
+-- Explain queries render the explanation tree of a visible value.
 data Query
    = Bwd VertexSpec (ObjArg -> Selector Val) String
    | Fwd VertexSpec (ObjArg -> Selector Val) String
-   | Collapsed VertexSpec String
+   | Explain VertexSpec String
 
 type DepSpec = { file :: String, queries :: Array Query }
 
@@ -79,7 +79,7 @@ depName :: String -> Query -> String
 depName file = case _ of
    Bwd vertex _ _ -> file <> ", bwd from " <> name vertex
    Fwd vertex _ _ -> file <> ", fwd from " <> name vertex
-   Collapsed vertex _ -> file <> ", collapsed at " <> name vertex
+   Explain vertex _ -> file <> ", explanation at " <> name vertex
    where
    name = case _ of
       Output -> "output"
@@ -143,14 +143,14 @@ testDep file query = do
       actual × expect <- case query of
          Bwd vertex δv expect' -> (_ × expect') <$> queryGraph (\graph -> bwd graph (selection depGraph eval vertex δv))
          Fwd vertex δv expect' -> (_ × expect') <$> queryGraph (\graph -> fwd graph (selection depGraph eval vertex δv))
-         Collapsed vertex expect' -> do
+         Explain vertex expect' -> do
             when timing.benchmark do
                graph <- benchmark "Visible" \_ -> pure (visibleGraph eval)
                recordVisibleGraphSize graph
             result <- benchmark "Query" \_ -> do
                let p = vertexOf depGraph eval vertex
-               let state = explanationState eval.g (visible eval)
-               pure (renderCollapsed state (explainAt eval.g state p))
+               let explanations = compose (visible eval) eval.g.explanations
+               pure (renderExplanationTree eval.g explanations p)
             pure (result × expect')
       recordDepGraphSize eval.g
       withMsg "expect" $ checkPretty expect actual

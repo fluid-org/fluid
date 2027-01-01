@@ -1,6 +1,6 @@
 module Fluid where
 
-import Prelude
+import Prelude hiding (compose)
 
 import App.Fig.Build (JsonOptions, figGraphTimed, optionsFromJson)
 import App.Fig.Graph (encodeFigGraph)
@@ -45,7 +45,7 @@ import Pretty (prettyP)
 import Pretty.Trace.Collapsed (renderExplanationTree)
 import Expr (Module) as E
 import SExpr (Import(..)) as S
-import Trace.Explain (explainAt, explanationState)
+import Explanation.Compose (compose)
 import Util (type (×), MayFail, orElse, orThrow, throw, withMsg, (×))
 import Val (valAt)
 
@@ -135,8 +135,8 @@ dispatchCommand (Explain { file, document, occurrence }) = report file $ stages 
    AsProgram { e, inputs, classes } -> do
       ev <- evalProgram inputs classes e
       vertex <- orThrow (selectVertex ev document occurrence)
-      let state = explanationState ev.g (visible ev)
-      pure (Just (renderExplanationTree ev.g state vertex (explainAt ev.g state vertex)))
+      let composed = compose (visible ev) ev.g.explanations
+      pure (Just (renderExplanationTree ev.g composed vertex))
    AsModule _ _ -> throw "Explaining modules is not supported"
 dispatchCommand (Build { specs, out, timing }) = do
    mkdir' out { recursive: true, mode: permsAll }

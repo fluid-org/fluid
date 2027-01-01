@@ -8,82 +8,153 @@ import Test.Util (DepSpec, Query(..), VertexSpec(..))
 
 dep_cases :: Array DepSpec
 dep_cases =
-   [ { file: "dependence/collapsed/sq.fld"
+   [ { file: "dependence/explanation/sq.fld"
      , queries:
-          [ Collapsed Output "sq · ▷"
-          , Collapsed (Input "argument") "3"
+          [ Explain Output
+               """
+               sq · ▷ ⇓ 9
+               └─ argument  3 ⇓ 3
+               """
+          , Explain (Input "argument") "3 ⇓ 3"
           , Bwd Output (\_ -> select) "⸨3⸩\n⸨9⸩"
           ]
      }
-   , { file: "dependence/collapsed/sq_body.fld"
+   , { file: "dependence/explanation/sq_body.fld"
      , queries:
-          [ Collapsed Output "sq 3 ▽ return ·"
-          , Collapsed (Input "product") "z × z"
+          [ Explain Output
+               """
+               sq 3 ▽ return · ⇓ 9
+               └─ product  z × z ⇓ 9
+               """
+          , Explain (Input "product") "z × z ⇓ 9"
           ]
      }
-   , { file: "dependence/collapsed/sq_sum.fld"
+   , { file: "dependence/explanation/sq_sum.fld"
      , queries:
-          [ Collapsed Output "sq (a + b) ▷"
+          [ Explain Output "sq (a + b) ▷ ⇓ 9"
           ]
      }
-   , { file: "dependence/collapsed/sq_sum_argument.fld"
+   , { file: "dependence/explanation/sq_sum_argument.fld"
      , queries:
-          [ Collapsed Output "sq · ▷"
-          , Collapsed (Input "sum") "a + b"
+          [ Explain Output
+               """
+               sq · ▷ ⇓ 9
+               └─ sum  a + b ⇓ 3
+               """
+          , Explain (Input "sum") "a + b ⇓ 3"
           ]
      }
-   , { file: "dependence/collapsed/sq_sum_body.fld"
+   , { file: "dependence/explanation/sq_sum_body.fld"
      , queries:
-          [ Collapsed Output "sq (a + b) ▽ return ·"
-          , Collapsed (Input "square") "z × z"
+          [ Explain Output
+               """
+               sq (a + b) ▽ return · ⇓ 9
+               └─ square  z × z ⇓ 9
+               """
+          , Explain (Input "square") "z × z ⇓ 9"
           ]
      }
-   , { file: "dependence/collapsed/relu.fld"
+   , { file: "dependence/explanation/relu.fld"
      , queries:
-          [ Collapsed Output "relu (a - b) ▷"
+          [ Explain Output "relu (a - b) ▷ ⇓ 0"
           ]
      }
-   , { file: "dependence/collapsed/relu_nonnegative.fld"
+   , { file: "dependence/explanation/relu_nonnegative.fld"
      , queries:
-          [ Collapsed Output "(relu (a - b) ▷, relu (a - a) ▷)"
+          [ Explain Output "(relu (a - b) ▷, relu (a - a) ▷) ⇓ (1, 0)"
           ]
      }
-   , { file: "dependence/collapsed/relu_condition.fld"
+   , { file: "dependence/explanation/relu_condition.fld"
      , queries:
-          [ Collapsed (Input "negative") "x < 0"
-          , Collapsed Output "relu (a - b) ▽ if ·: return 0; else: … [not taken]"
+          [ Explain (Input "negative") "x < 0 ⇓ True"
+          , Explain Output
+               """
+               relu (a - b) ▽
+                 if ·:
+                   return 0
+                 else: … [not taken]
+               ⇓ 0
+               └─ negative  x < 0 ⇓ True
+               """
           ]
      }
-   , { file: "dependence/collapsed/relu_condition_nonnegative.fld"
+   , { file: "dependence/explanation/relu_condition_nonnegative.fld"
      , queries:
-          [ Collapsed Output "relu (a - b) ▽ if ·: … [not taken]; else: return x"
+          [ Explain Output
+               """
+               relu (a - b) ▽
+                 if ·: … [not taken]
+                 else:
+                   return x
+               ⇓ 1
+               └─ negative  x < 0 ⇓ False
+               """
           ]
      }
-   , { file: "dependence/collapsed/conditional_chain.fld"
+   , { file: "dependence/explanation/conditional_chain.fld"
      , queries:
-          [ Collapsed Output
-               "classify 5 ▽ if ·: … [not taken]; elif ·: return 1; elif @doc(\"unreached\") x < 20 [not evaluated]: … [not taken]; else: … [not taken]"
+          [ Explain Output
+               """
+               classify 5 ▽
+                 if ·₁: … [not taken]
+                 elif ·₂:
+                   return 1
+                 elif @doc("unreached") x < 20 [not evaluated]: … [not taken]
+                 else: … [not taken]
+               ⇓ 1
+               ├─ ₁ first  x < 0 ⇓ False
+               └─ ₂ second  x < 10 ⇓ True
+               """
           ]
      }
-   , { file: "dependence/collapsed/conditional_no_else.fld"
+   , { file: "dependence/explanation/conditional_no_else.fld"
      , queries:
-          [ Collapsed Output "choose 1 ▽ if ·: … [not taken]; return x"
+          [ Explain Output
+               """
+               choose 1 ▽
+                 if ·: … [not taken]
+                 return x
+               ⇓ 1
+               └─ negative  x < 0 ⇓ False
+               """
           ]
      }
-   , { file: "dependence/collapsed/lookup_alias.fld"
+   , { file: "dependence/explanation/lookup_alias.fld"
      , queries:
-          [ Collapsed Output "y"
+          [ Explain Output "y ⇓ 7"
           ]
      }
-   , { file: "dependence/collapsed/operator_grouping.fld"
+   , { file: "dependence/explanation/operator_grouping.fld"
      , queries:
-          [ Collapsed Output "((1 + 2) × 3, 10 - (3 - 1), 2 ** 3 ** 2, (-2) ** 2)"
+          [ Explain Output "((1 + 2) × 3, 10 - (3 - 1), 2 ** 3 ** 2, (-2) ** 2) ⇓ (9, 8, 512, …) (4 items)"
           ]
      }
-   , { file: "dependence/collapsed/documented_yields.fld"
+   , { file: "dependence/explanation/documented_yields.fld"
      , queries:
-          [ Collapsed Output
-               "[@doc(\"square\") x * x for x in range(0, 3)] ▽ generator builtins.range(0, 3) [▽·, ▽·, ▽·]"
+          [ Explain Output
+               """
+               [@doc("square") x * x for x in range(0, 3)] ▽ generator builtins.range(0, 3) [▽·₁, ▽·₂, ▽·₃] ⇓ [0, 1, 4]
+               ├─ ₁ square  x × x ⇓ 0
+               ├─ ₂ square  x × x ⇓ 1
+               └─ ₃ square  x × x ⇓ 4
+               """
+          ]
+     }
+   , { file: "dependence/explanation/multiline.fld"
+     , queries:
+          [ Explain Output
+               """
+               outer 3 ▽
+                 y = ·
+                 return y + 1
+               ⇓ 9
+               └─ intermediate
+                  inner x ▽
+                    z = x + 1
+                    return ·
+                  ⇓ 8
+                  └─ product  z × 2 ⇓ 8
+               """
           ]
      }
    , { file: "dependence/var.fld"
@@ -413,8 +484,8 @@ dep_cases =
      }
    , { file: "dependence/convolution/intermediate.fld"
      , queries:
-          [ Collapsed (Intermediate 4)
-               "[| ▷, ▷, ▷, ▷, ▷, ▷, ▷, ▷, ▷ |]"
+          [ Explain (Intermediate 4)
+               "[| ▷, ▷, ▷, ▷, ▷, ▷, ▷, ▷, ▷ |] ⇓ <matrix 3x3>"
           , Bwd (Intermediate 4) (\_ -> matrixElement 1 1 select)
                """
                ⟪-2, -1, 0,

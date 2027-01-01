@@ -1,4 +1,4 @@
-module Pretty.Trace.Collapsed (renderCollapsed, renderExplanationTree) where
+module Pretty.Trace.Collapsed (renderExplanationTree) where
 
 import Prelude
 import Bind (dottedName)
@@ -10,12 +10,11 @@ import Data.List (List(..), (:))
 import Data.List as List
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe, maybe)
-import Data.Set as Set
 import Data.String (Pattern(..), Replacement(..), contains, joinWith, replaceAll)
 import Data.String.CodeUnits as CodeUnits
 import Data.String.CodePoints as String
 import Data.Traversable (mapAccumL)
-import DepGraph (DepGraph)
+import DepGraph (DepGraph, Labelling)
 import Dict as Dict
 import Expr as E
 import Literal (Literal(..))
@@ -28,28 +27,25 @@ import Pretty.Trace.Doc (Doc(..), text)
 import Pretty.Trace.Doc as Doc
 import Pretty.Trace.Tree (positionChildren, valueSummary)
 import Explanation.Rule as R
-import Trace.Explain (ExplanationState, containsVisible, contractHidden)
-import Explanation (Explanation(..), reference)
+import Explanation (Explanation(..), holes)
 import Util ((×))
+import Util.Map (get)
 import Util.Pair (Pair(..))
 import Val (Val(..))
 import Val as V
 
-renderCollapsed :: forall v. ExplanationState -> Explanation v -> String
-renderCollapsed state = Doc.render config.lineWidth (const "·") <<< explanationDoc false (\_ -> text) (\_ -> text "·") state
-
 resultSummary :: forall s. DepGraph Val s -> Vertex -> Maybe String
 resultSummary g a = valueSummary <$> Map.lookup a g.vals
 
-renderExplanationTree :: forall s. DepGraph Val s -> ExplanationState -> Vertex -> Explanation (Val Unit) -> String
-renderExplanationTree g state selected rootExpl =
+renderExplanationTree :: forall s. DepGraph Val s -> Labelling (Explanation (Val Unit)) -> Vertex -> String
+renderExplanationTree g explanations selected =
     joinWith "\n" (Array.fromFoldable (List.reverse lines))
     where
     columns = config.lineWidth
 
     lines =
         let
-            root × children = renderNode rootExpl
+            root × children = renderNode (get selected explanations)
             line = withResult (root columns) (resultSummary g selected)
         in
             render (positionChildren "" children) (line : Nil)
@@ -59,7 +55,7 @@ renderExplanationTree g state selected rootExpl =
         (position × { target: a, marker }) : rest ->
             let
                 branch = position.linePrefix <> marker
-                expression × holes = renderNode (contractHidden g state (Hole a))
+                expression × childRows = renderNode (get a explanations)
                 result = resultSummary g a
                 name = label a
                 inlineLabel = maybe "" (_ <> "  ") name
@@ -77,12 +73,12 @@ renderExplanationTree g state selected rootExpl =
                         in
                             branch <> inlineLabel <> indentLines continuation (withResult inline result)
             in
-                render (positionChildren position.childPrefix holes <> rest) (line : output)
+                render (positionChildren position.childPrefix childRows <> rest) (line : output)
 
     -- Assign labels and collect their child rows from the same premise occurrences.
     renderNode expl =
         let
-            doc = explanationDoc true (bindingText g) renderHole state expl
+            doc = explanationDoc (bindingText g) Premise expl
             { accum: { children, next }, value } = mapAccumL addChild { children: Nil, next: 1 } doc
             numbered = next > 2
             rows = List.reverse children <#> \child -> if numbered then child else child { marker = "" }
@@ -102,10 +98,6 @@ renderExplanationTree g state selected rootExpl =
     withResult expression = case _ of
         Just result -> expression <> (if isMultiline expression then "\n" else " ") <> "⇓ " <> result
         Nothing -> expression
-
-    renderHole a
-        | Set.member a state.visible && Map.member a g.vals && Map.member a g.explanations = Premise a
-    renderHole ref = bindingText g ref "·"
 
     label a = case Map.lookup a g.docs >>= flip Map.lookup g.vals of
         Just (Val _ (V.Lit (Str name))) ->
@@ -127,8 +119,8 @@ bindingText g a name = text case Map.lookup a g.vals of
             _ -> name <> "{" <> valueSummary value <> "}"
         Nothing -> name
 
-explanationDoc :: forall v hole. Boolean -> (Vertex -> String -> Doc hole) -> (Vertex -> Doc hole) -> ExplanationState -> Explanation v -> Doc hole
-explanationDoc multiline binding renderHole state = case _ of
+explanationDoc :: forall v hole. (Vertex -> String -> Doc hole) -> (Vertex -> Doc hole) -> Explanation v -> Doc hole
+explanationDoc binding renderHole = case _ of
     Hole ref -> renderHole ref
     Rule ref rule -> ruleText ref 0 rule
     where
@@ -183,7 +175,7 @@ explanationDoc multiline binding renderHole state = case _ of
         R.App application -> applicationText context application
         R.Matrix _ rows ->
             let cells = map (map iteration) rows
-            in if multiline then Matrix cells else text "[| " <> comma (Array.concat cells) <> text " |]"
+            in Matrix cells
         R.Subscript container index -> render 110 container <> text "[" <> indexText index <> text "]"
         R.ObjectConstructor name arguments -> text (dottedName name) <> collection "(" ")" (render 0 <$> arguments)
         R.Attribute name receiver -> render 110 receiver <> text ("." <> name)
@@ -217,26 +209,21 @@ explanationDoc multiline binding renderHole state = case _ of
 
     call function arguments = render 110 function <> text " " <> argumentsText arguments
 
-    calleeBody body = if multiline then CalleeBody body else text " " <> body
+    calleeBody = CalleeBody
 
     argumentsText = case _ of
         argument : Nil -> render 110 argument
         arguments -> collection "(" ")" (render 0 <$> arguments)
 
     collection :: forall f. Foldable f => String -> String -> f (Doc hole) -> Doc hole
-    collection open close elements
-        | multiline = Delimited open close (Array.fromFoldable elements)
-        | otherwise = text open <> comma elements <> text close
+    collection open close elements = Delimited open close (Array.fromFoldable elements)
 
     iteration expl = executionRegion "" identity expl
 
     executionRegion spacing layout expl =
-        let
-            ref = reference expl
-        in
-            text spacing <>
-                if containsVisible state ref then text "▽" <> layout (render 0 expl)
-                else text "▷"
+        text spacing <>
+            if List.null (holes expl) then text "▷"
+            else text "▽" <> layout (render 0 expl)
 
     indexText (Rule _ (R.ExprTrace (R.TupleLiteral indices))) = comma (render 0 <$> indices)
     indexText expl = render 0 expl
@@ -253,7 +240,7 @@ explanationDoc multiline binding renderHole state = case _ of
             lhs = render leftContext left
             rhs = render rightContext right
         in parenthesise (context > priority)
-            (if multiline then Infix lhs operator rhs else lhs <> text (" " <> operator <> " ") <> rhs)
+            (Infix lhs operator rhs)
 
     shortCircuit context op operator left skipped =
         parenthesise (context > precedence op)
@@ -289,11 +276,11 @@ explanationDoc multiline binding renderHole state = case _ of
     -- Untaken body source remains in the trace for future manual inspection.
     untaken = text "… [not taken]"
 
-    statementSeparator = text (if multiline then "\n" else "; ")
+    statementSeparator = text "\n"
 
     branchBody body =
         let rendered = render 0 body
-        in if multiline then Body rendered else text " " <> rendered
+        in Body rendered
 
     qualifierText = case _ of
         R.GeneratorTrace value branches ->

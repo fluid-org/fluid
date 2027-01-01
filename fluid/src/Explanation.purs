@@ -13,7 +13,6 @@ reference :: forall v. Explanation v -> Vertex
 reference (Hole ref) = ref
 reference (Rule ref _) = ref
 
--- Construct one rule, leaving a hole at each premise.
 atomicExplanation :: forall v. Vertex -> R.ExplanationF v Vertex -> Explanation v
 atomicExplanation ref rule = Rule ref (Hole <$> rule)
 
