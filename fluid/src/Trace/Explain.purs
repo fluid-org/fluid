@@ -12,10 +12,8 @@ import Data.Set (Set)
 import Data.Set as Set
 import Data.Traversable (traverse)
 import DepGraph (DepGraph, explanationAt)
-import Path (Position, Vertex)
-import Explanation.Rule as R
+import Path (Vertex)
 import Explanation (Explanation(..), holes, reference)
-import Util ((×))
 
 type ExplanationState =
    { visible :: Set Vertex
@@ -54,26 +52,13 @@ computeContainsVisible g visible =
                     --check that a is a value, ie statements do not count as visible (not yet supported)
                     if Set.member a visible && Map.member a g.vals then pure true --this vertex is visible, base case
                     else case Map.lookup a g.explanations of
-                        Just expl -> or <$> traverse visitRef (holes expl)
+                        Just expl -> or <$> traverse visitVertex (holes expl)
                         Nothing -> pure false --no premises, base case
                 modify_ (Map.insert a result)
                 pure result
 
-    visitRef :: R.TraceRef -> State (Map Vertex Boolean) Boolean
-    visitRef = case _ of
-        R.ValueRef (a × Nil) -> visitVertex a
-        R.ValueRef _ -> pure false --a value reference with a non-empty path, false under current representation
-        R.StmtRef a -> visitVertex a
-
-containsVisible :: ExplanationState -> R.TraceRef -> Boolean
-containsVisible state = case _ of
-    R.ValueRef (a × Nil) -> fromMaybe false (Map.lookup a state.containsVisible)
-    R.ValueRef _ -> false
-    R.StmtRef a -> fromMaybe false (Map.lookup a state.containsVisible)
-
-isVisibleRoot :: Set Vertex -> Position -> Boolean
-isVisibleRoot visible (a × Nil) = Set.member a visible
-isVisibleRoot _ _ = false
+containsVisible :: ExplanationState -> Vertex -> Boolean
+containsVisible state a = fromMaybe false (Map.lookup a state.containsVisible)
 
 --CURRENTLY STMT TRACES NEVER VISIBLE
 --open the root's explanation, even if the root is visible
@@ -93,14 +78,9 @@ contractHidden g state = assemble
     assemble (Rule ref rule) = Rule ref (premise <$> rule)
 
     premise expl =
-        let
-            ref = reference expl
-            visible = case ref of
-                R.ValueRef position -> isVisibleRoot state.visible position
-                R.StmtRef _ -> false
-        in
-            if visible then Hole ref
-            else assemble expl
+        let ref = reference expl
+        in if Set.member ref state.visible && Map.member ref g.vals then Hole ref
+           else assemble expl
 
-explainAt :: forall f s. DepGraph f s -> ExplanationState -> Position -> Explanation (f Unit)
-explainAt g state selected = contractHidden g state (Hole (R.ValueRef selected))
+explainAt :: forall f s. DepGraph f s -> ExplanationState -> Vertex -> Explanation (f Unit)
+explainAt g state selected = contractHidden g state (Hole selected)

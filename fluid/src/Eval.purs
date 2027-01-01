@@ -124,11 +124,15 @@ closeDefs ps ρ ds xs = traverse identity (mapWithKey close (restrict xs ds))
       let ds' = ds `forDefs` d
       in record (closure ps (restrict (fv ds' ∪ fv d) ρ) ds' d × R.ImplicitValueTrace (R.DefinitionClosure x))
 
-record :: forall m s. MonadState (DepGraph Val s) m => GVal s × R.ExplanationF (Raw Val) R.TraceRef -> m ValAt
+record :: forall m s. MonadState (DepGraph Val s) m => GVal s × R.ExplanationF (Raw Val) Vertex -> m ValAt
 record (v × rule) = do
    pv@((a × _) × _) <- newValue v
    addExplanation a rule
    pure pv
+
+--project a out of (a × path) × v
+vertexOf :: ValAt -> Vertex
+vertexOf = fst <<< fst
 
 -- ======================
 -- Evaluation
@@ -150,14 +154,14 @@ eval = { stmt, program }
          pv@((a × _) × _) <- newValue (reuseAt pvBody)
          ((a' × _) × _) <- expr (ρ <+> maplet varThis pv) ps doc
          attachDoc a a'
-         addExplanation a (R.ExprTrace (R.DocExpr (R.ValueRef (fst pvBody))))
+         addExplanation a (R.ExprTrace (R.DocExpr (vertexOf pvBody)))
          pure pv
       e -> value e >>= \(v × rule) -> record (v × R.ExprTrace rule)
       where
       literal ℓ = Val unit (V.Lit ℓ) × construct (controlDep ps) Map.empty
 
       -- Value of an expression, before vertex is allocated
-      value :: Expr -> m (GVal s × R.ExprTrace R.TraceRef)
+      value :: Expr -> m (GVal s × R.ExprTrace Vertex)
       value = case _ of
          Var x -> pure (deliver ps (reuseAt (get x ρ)) × R.Variable x)
          Lit ℓ -> pure (literal ℓ × R.Literal ℓ)
@@ -165,41 +169,41 @@ eval = { stmt, program }
             object classes (controlDep ps) cComplex (literal (Float 0.0) : literal (Float y) : Nil) × R.ImLiteral y
          Dictionary ees -> for ees (\(Pair e e') -> dictEntry ρ ps e e') <#> \kvs ->
             deliver ps (dictionary (controlDep ps) (kvs <#> \(pv × pv') -> reuseAt pv × reuseAt pv'))
-               × R.DictLiteral (kvs <#> \(pv × pv') -> Pair (R.ValueRef (fst pv)) (R.ValueRef (fst pv')))
+               × R.DictLiteral (kvs <#> \(pv × pv') -> Pair (vertexOf pv) (vertexOf pv'))
          DictComp e e' gs -> do
             pv@(p × _) <- qualifiers body ρ ps gs
             pure
                ( deliver ps (dictionary (dataDep p) (elementsAt pv <#> \pv' -> reuseAt (childAt (Element 0) pv') × reuseAt (childAt (Element 1) pv')))
-                    × R.DictComp e e' gs (R.ValueRef p)
+                    × R.DictComp e e' gs (fst p)
                )
             where
             body ρ' ps' = do
                kv@(pv × pv') <- dictEntry ρ' ps' e e'
                pure
                   ( singletonList ps' (entry kv)
-                       × R.DictYield { bindings: snd <$> restrict (bv gs) ρ', body: Pair (fst pv) (fst pv') }
+                       × R.DictYield { bindings: snd <$> restrict (bv gs) ρ', body: Pair (vertexOf pv) (vertexOf pv') }
                   )
          List es -> do
             pvs <- traverse (expr ρ ps) es
-            pure (sequenceOf V.List (controlDep ps) (reuseAt <$> pvs) × R.ListLiteral (R.ValueRef <<< fst <$> pvs))
+            pure (sequenceOf V.List (controlDep ps) (reuseAt <$> pvs) × R.ListLiteral (vertexOf <$> pvs))
          Tuple es -> do
             pvs <- traverse (expr ρ ps) es
-            pure (sequenceOf V.Tuple (controlDep ps) (reuseAt <$> pvs) × R.TupleLiteral (R.ValueRef <<< fst <$> pvs))
+            pure (sequenceOf V.Tuple (controlDep ps) (reuseAt <$> pvs) × R.TupleLiteral (vertexOf <$> pvs))
          ListComp e gs -> do
             pv <- qualifiers body ρ ps gs
-            pure (reuseAt pv × R.ListComp e gs (R.ValueRef (fst pv)))
+            pure (reuseAt pv × R.ListComp e gs (vertexOf pv))
             where
             body ρ' ps' = do
                pv <- expr ρ' ps' e
                pure
                   ( singletonList ps' (reuseAt pv)
-                       × R.ListYield { bindings: snd <$> restrict (bv gs) ρ', body: fst pv }
+                       × R.ListYield { bindings: snd <$> restrict (bv gs) ρ', body: vertexOf pv }
                   )
          Constr c es -> do
             classes <- askClasses
             checkArity c (length es) classes
             pvs <- traverse (expr ρ ps) es
-            pure (object classes (controlDep ps) c (reuseAt <$> pvs) × R.ObjectConstructor c (R.ValueRef <<< fst <$> pvs))
+            pure (object classes (controlDep ps) c (reuseAt <$> pvs) × R.ObjectConstructor c (vertexOf <$> pvs))
          Matrix e (x × y) e' -> do
             pv@(_ × v) <- expr ρ ps e'
             i' × j' <- case v of
@@ -218,12 +222,12 @@ eval = { stmt, program }
                             [ MatrixRows × reuse (fst (childAt (Element 0) pv)), MatrixCols × reuse (fst (childAt (Element 1) pv)) ]
                                <> A.concat (mapWithIndex (\i -> mapWithIndex (\j (q × _) -> MatrixElement i j × reuse q)) rss)
                        )
-               ) × R.Matrix (R.ValueRef (fst pv)) (map (map (R.ValueRef <<< fst)) rss)
+               ) × R.Matrix (vertexOf pv) (map (map vertexOf) rss)
             where
             index :: Position -> Int -> m ValAt
             index dim n = record
                ( (Val unit (V.Lit (Int n)) × construct (controlDep (singleton dim)) Map.empty)
-                    × R.ImplicitValueTrace (R.MatrixIndex n (R.ValueRef dim))
+                    × R.ImplicitValueTrace (R.MatrixIndex n)
                )
          Lambda d -> pure (closure ps (restrict (fv d) ρ) empty d × R.Lambda d)
          Type τ -> pure ((Val unit (V.Fun (V.Type τ)) × construct (controlDep ps) Map.empty) × R.Type τ)
@@ -232,7 +236,7 @@ eval = { stmt, program }
             case v of
                Val _ (V.Obj c xvs) -> do
                   _ <- elemIndex x (fst <$> xvs) # orElse (quoted (dottedName c) <> " does not have field " <> quoted x)
-                  pure (deliver (singleton p) (reuseAt (childAt (Field x) pv)) × R.Attribute x (R.ValueRef p))
+                  pure (deliver (singleton p) (reuseAt (childAt (Field x) pv)) × R.Attribute x (fst p))
                _ -> throw $ "Found " <> prettyP v <> ", expected object"
          Subscript e e' -> do
             pv@(_ × v) <- expr ρ ps e
@@ -259,8 +263,8 @@ eval = { stmt, program }
                _, _ -> throw $ "Found " <> prettyP v <> ", expected list, tuple, str, dict or matrix"
             where
             -- Child u at index pv' of pv; qs are further control positions
-            subscript :: Set Position -> ValAt -> ValAt -> GVal s -> m (GVal s × R.ExprTrace R.TraceRef)
-            subscript qs (p × _) pv' u = pure (deliver (singleton p ∪ qs ∪ positionsIn pv') u × R.Subscript (R.ValueRef p) (R.ValueRef (fst pv')))
+            subscript :: Set Position -> ValAt -> ValAt -> GVal s -> m (GVal s × R.ExprTrace Vertex)
+            subscript qs (p × _) pv' u = pure (deliver (singleton p ∪ qs ∪ positionsIn pv') u × R.Subscript (fst p) (vertexOf pv'))
          ModMember q x -> do
             { modules } <- moduleStore
             pv <- withMsg "Module member" (lookup' x (definitely' (loadedEnv (get q modules))))
@@ -273,27 +277,27 @@ eval = { stmt, program }
             pv <- expr ρ ps e
             pv' <- expr ρ ps e'
             v <- withMsg ("In " <> binopSymbol op) $ orThrow (applyBinop op ps pv pv')
-            pure (v × R.Binary op (R.ValueRef (fst pv)) (R.ValueRef (fst pv')))
+            pure (v × R.Binary op (vertexOf pv) (vertexOf pv'))
          UnOp op e -> do
             pv <- expr ρ ps e
             v <- withMsg ("In " <> unopSymbol op) $ orThrow (applyDepFun (unopFun op) Set.empty ps (pv : Nil))
-            pure (v × R.Unary op (R.ValueRef (fst pv)))
+            pure (v × R.Unary op (vertexOf pv))
          And e e' -> do
             { holds, pv: pv@(p × _) } <- condition ρ ps e
             if holds then do
                pv' <- expr ρ (singleton p) e'
-               pure (reuseAt pv' × R.AndFull (R.ValueRef p) (R.ValueRef (fst pv')))
-            else pure (reuseAt pv × R.AndShort (R.ValueRef p) e')
+               pure (reuseAt pv' × R.AndFull (fst p) (vertexOf pv'))
+            else pure (reuseAt pv × R.AndShort (fst p) e')
          Or e e' -> do
             { holds, pv: pv@(p × _) } <- condition ρ ps e
-            if holds then pure (reuseAt pv × R.OrShort (R.ValueRef p) e')
+            if holds then pure (reuseAt pv × R.OrShort (fst p) e')
             else do
                pv' <- expr ρ (singleton p) e'
-               pure (reuseAt pv' × R.OrFull (R.ValueRef p) (R.ValueRef (fst pv')))
+               pure (reuseAt pv' × R.OrFull (fst p) (vertexOf pv'))
          Cond e1 e e2 -> do
             { holds, pv: p × _ } <- condition ρ ps e
             pv <- expr ρ (singleton p) (if holds then e1 else e2)
-            pure (reuseAt pv × if holds then R.CondTrue (R.ValueRef p) (R.ValueRef (fst pv)) e2 else R.CondFalse (R.ValueRef p) e1 (R.ValueRef (fst pv)))
+            pure (reuseAt pv × if holds then R.CondTrue (fst p) (vertexOf pv) e2 else R.CondFalse (fst p) e1 (vertexOf pv))
          DocExpr _ _ -> error absurd
 
    -- Positions of key e and value e'
@@ -324,22 +328,22 @@ eval = { stmt, program }
 
    -- Evaluate qualifiers gs and return list of elements; body returns list of one element
    qualifiers
-      :: (EnvAt -> Set Position -> m (GVal s × R.QualifierTrace (Raw Val) Position))
+      :: (EnvAt -> Set Position -> m (GVal s × R.QualifierTrace (Raw Val) Vertex))
       -> EnvAt
       -> Set Position
       -> List Qualifier
       -> m ValAt
-   qualifiers body ρ ps gs = elements gs >>= \(v × rule) -> record (v × R.QualifierTrace (R.ValueRef <$> rule))
+   qualifiers body ρ ps gs = elements gs >>= \(v × rule) -> record (v × R.QualifierTrace rule)
       where
       -- List of elements, before vertex is allocated
-      elements :: List Qualifier -> m (GVal s × R.QualifierTrace (Raw Val) Position)
+      elements :: List Qualifier -> m (GVal s × R.QualifierTrace (Raw Val) Vertex)
       elements Nil = body ρ ps
       elements (Guard e : gs') = do
          { holds, pv: q × _ } <- condition ρ ps e
          if holds then do
             pvRest <- qualifiers body ρ (singleton q) gs'
-            pure (reuseAt pvRest × R.GuardPassed q (fst pvRest))
-         else pure ((Val unit (V.List []) × construct (controlDep (singleton q)) Map.empty) × R.GuardFailed q)
+            pure (reuseAt pvRest × R.GuardPassed (fst q) (vertexOf pvRest))
+         else pure ((Val unit (V.List []) × construct (controlDep (singleton q)) Map.empty) × R.GuardFailed (fst q))
       elements (Generator p e : gs') = do
          pv@(_ × v) <- expr ρ ps e
          n <- case elementCount v of
@@ -348,24 +352,24 @@ eval = { stmt, program }
          classes <- askClasses
          pvs <- case traverse (flip elementStep v) (L.take n (L.range 0 n)) of
             Just steps -> pure (flip childAt pv <$> steps)
-            Nothing -> elementsAt <$> record (explode pv × R.ImplicitValueTrace (R.ExplodedSequence (R.ValueRef (fst pv))))
+            Nothing -> elementsAt <$> record (explode pv × R.ImplicitValueTrace (R.ExplodedSequence (vertexOf pv)))
          candidates <- for pvs \pv' ->
             case dispatch classes (singleton (p × unit)) pv' of
                Nothing × qs -> pure ((Nil × qs) × Nothing)
                Just (ρ' × _) × qs -> do
                   pvRest <- qualifiers body (ρ <+> ρ') (lengthPositions pv ∪ qs) gs'
-                  pure ((singleton pvRest × empty) × Just (fst pvRest))
+                  pure ((singleton pvRest × empty) × Just (vertexOf pvRest))
          let pvs' × ps' = fold (fst <$> candidates)
          pure
             ( concatOf V.List (controlDep (lengthPositions pv ∪ ps')) pvs'
-                 × R.GeneratorTrace (fst pv) (snd <$> candidates)
+                 × R.GeneratorTrace (vertexOf pv) (snd <$> candidates)
             )
       elements (Decl p e : gs') = do
          pv <- expr ρ ps e
          classes <- askClasses
          ρ' × qs <- destructure classes p pv
          pv' <- qualifiers body (ρ <+> ρ') (controlledBy qs ps) gs'
-         pure (reuseAt pv' × R.DeclTrace (fst pv) (fst pv'))
+         pure (reuseAt pv' × R.DeclTrace (vertexOf pv) (vertexOf pv'))
 
    stmt :: EnvAt -> Set Position -> Stmt -> m (Result × Vertex)
    stmt ρ ps s = do
@@ -373,12 +377,12 @@ eval = { stmt, program }
       a <- newStmtExplanation rule
       pure (res × a)
 
-   result :: EnvAt -> Set Position -> Stmt -> m (Result × R.StmtTrace R.TraceRef)
+   result :: EnvAt -> Set Position -> Stmt -> m (Result × R.StmtTrace Vertex)
    result ρ ps = case _ of
       Return e -> do
          pv <- expr ρ ps e
          res <- newReturn pv
-         pure (res × R.Return (R.ValueRef (fst pv)))
+         pure (res × R.Return (vertexOf pv))
       --keep source for branches not executed; only executed refs are premises
       If bs s_opt -> go Nil (NEL.toList bs) ps
          where
@@ -386,7 +390,7 @@ eval = { stmt, program }
             Nothing -> packAssigns empty ps' (R.Conditional branches Nothing)
             Just s' -> do
                res × ref <- stmt ρ ps' s'
-               let rule' = R.Conditional branches (Just (R.ElseTaken (R.StmtRef ref)))
+               let rule' = R.Conditional branches (Just (R.ElseTaken ref))
                case res of
                   Returns pv -> (_ × rule') <$> newReturn pv
                   Assigns ρ' qs -> packAssigns ρ' (controlledBy qs ps') rule'
@@ -397,20 +401,20 @@ eval = { stmt, program }
                let
                   remaining = bs' <#> \(Branch conditionSource bodySource) -> R.NotReached conditionSource bodySource
                   rule' = R.Conditional
-                     (branches <> (R.Taken (R.ValueRef q) (R.StmtRef ref) : remaining))
+                     (branches <> (R.Taken (fst q) ref : remaining))
                      (R.ElseNotTaken <$> s_opt)
                case res of
                   Returns pv -> (_ × rule') <$> newReturn pv
                   Assigns ρ' qs -> packAssigns ρ' (controlledBy qs (singleton q)) rule'
-            else go (branches <> singleton (R.NotTaken (R.ValueRef q) s')) bs' (singleton q)
+            else go (branches <> singleton (R.NotTaken (fst q) s')) bs' (singleton q)
       Match e bs -> do
          pv <- expr ρ ps e
          classes <- askClasses
          case dispatch classes (map (\(p × s') -> p × (p × s')) (NEL.toList bs)) pv of
-            Nothing × qs -> packAssigns empty qs (R.MatchFailed (R.ValueRef (fst pv)))
+            Nothing × qs -> packAssigns empty qs (R.MatchFailed (vertexOf pv))
             Just (ρ' × (p × s')) × qs -> do
                res × ref <- stmt (ρ <+> ρ') (controlledBy qs ps) s'
-               let rule' = R.MatchTaken (R.ValueRef (fst pv)) p (R.StmtRef ref)
+               let rule' = R.MatchTaken (vertexOf pv) p ref
                case res of
                   Returns pv' -> (_ × rule') <$> newReturn pv'
                   Assigns ρ'' qs' -> packAssigns (ρ' <+> ρ'') (controlledBy qs' qs) rule'
@@ -419,13 +423,13 @@ eval = { stmt, program }
          pv <- expr ρ ps e
          classes <- askClasses
          ρ' × qs <- destructure classes p pv
-         packAssigns ρ' qs (R.Assign p (R.ValueRef (fst pv)))
+         packAssigns ρ' qs (R.Assign p (vertexOf pv))
       DefRegion ds -> closeDefs ps ρ ds (keys ds) >>= \ρ' -> packAssigns ρ' empty (R.DefRegion ds)
       Pass -> packAssigns empty empty R.Pass
-      ExprStmt e -> expr ρ ps e >>= \pv -> packAssigns empty empty (R.ExprStmt (R.ValueRef (fst pv)))
+      ExprStmt e -> expr ρ ps e >>= \pv -> packAssigns empty empty (R.ExprStmt (vertexOf pv))
       Assert e e_opt -> do
          { holds, pv: q × _ } <- condition ρ ps e
-         if holds then packAssigns empty (singleton q) (R.AssertPassed (R.ValueRef q))
+         if holds then packAssigns empty (singleton q) (R.AssertPassed (fst q))
          else case e_opt of
             Nothing -> throw "AssertionError"
             Just e' -> do
@@ -444,15 +448,15 @@ eval = { stmt, program }
             Assigns _ _ -> pure (res × rule)
          where
          --accumulate bindings and ctrls down the sequence, stopping at the first return
-         build :: EnvAt -> Set Position -> Stmt -> m (Result × R.StmtTrace R.TraceRef)
+         build :: EnvAt -> Set Position -> Stmt -> m (Result × R.StmtTrace Vertex)
          build ρ' qs (Seq t t') = do
             res × a <- stmt (ρ <+> ρ') (controlledBy qs ps) t
             case res of
-               Returns pv -> pure (Returns pv × R.SeqReturned (R.StmtRef a) t')
+               Returns pv -> pure (Returns pv × R.SeqReturned a t')
                Assigns ρ'' qs' -> do
                   res' × rule' <- build (ρ' <+> ρ'') (controlledBy qs' qs) t'
                   b <- newStmtExplanation rule'
-                  pure (res' × R.SeqFull (R.StmtRef a) (R.StmtRef b))
+                  pure (res' × R.SeqFull a b)
          build ρ' qs t = do
             res × rule <- result (ρ <+> ρ') (controlledBy qs ps) t
             case res of
@@ -464,9 +468,9 @@ eval = { stmt, program }
    --before, this was "returns" and attached trace to newly created vertex, but now this is deferred to stmt
    --record return alias separately
    newReturn :: ValAt -> m Result
-   newReturn pv = Returns <$> record (reuseAt pv × R.ImplicitValueTrace (R.ReturnAlias (R.ValueRef (fst pv))))
+   newReturn pv = Returns <$> record (reuseAt pv × R.ImplicitValueTrace (R.ReturnAlias (vertexOf pv)))
 
-   packAssigns :: EnvAt -> Set Position -> R.StmtTrace R.TraceRef -> m (Result × R.StmtTrace R.TraceRef)
+   packAssigns :: EnvAt -> Set Position -> R.StmtTrace Vertex -> m (Result × R.StmtTrace Vertex)
    packAssigns ρ qs rule = pure (Assigns ρ qs × rule)
 
    program :: EnvAt -> Set Position -> Stmt -> m (ValAt × Vertex)
@@ -474,23 +478,23 @@ eval = { stmt, program }
       res × a <- stmt ρ ps t
       let ρ' × qs = asAssigns res
       pv × b <- program (ρ <+> ρ') (controlledBy qs ps) t'
-      root <- newStmtExplanation (R.SeqFull (R.StmtRef a) (R.StmtRef b))
+      root <- newStmtExplanation (R.SeqFull a b)
       pure (pv × root)
    program ρ ps (ExprStmt e) = do
       pv <- expr ρ ps e
-      a <- newStmtExplanation (R.ExprStmt (R.ValueRef (fst pv)))
+      a <- newStmtExplanation (R.ExprStmt (vertexOf pv))
       pure (pv × a)
    program _ _ _ = error absurd
 
    -- Apply function, partially if there are fewer arguments than its arity; apply the result to any arguments
    -- beyond the arity
-   apply :: ValAt -> List ValAt -> m (GVal s × R.AppTrace R.TraceRef)
+   apply :: ValAt -> List ValAt -> m (GVal s × R.AppTrace Vertex)
    apply pv@(q × v) pvs = case v of
       Val _ (V.Fun (V.Partial _ us)) ->
          applyFun (childAt PartialFun pv) (mapWithIndex (\i _ -> childAt (PartialArg i) pv) us) pvs
       _ -> applyFun pv Nil pvs
       where
-      applyFun :: ValAt -> List ValAt -> List ValAt -> m (GVal s × R.AppTrace R.TraceRef)
+      applyFun :: ValAt -> List ValAt -> List ValAt -> m (GVal s × R.AppTrace Vertex)
       applyFun pv'@(q' × u) stored supplied = case u of
          Val _ (V.Fun φ) -> do
             n <- arity'
@@ -500,7 +504,7 @@ eval = { stmt, program }
                   ( Val unit (V.Fun (V.Partial u (snd <$> (stored <> supplied)))) × construct (controlDep (singleton q))
                        (Map.fromFoldable ((PartialFun × reuse q') : mapWithIndex (\i (p × _) -> PartialArg i × reuse p) (stored <> supplied)))
                   )
-                     × R.Partial (R.ValueRef q) (R.ValueRef <<< fst <$> supplied)
+                     × R.Partial (fst q) (vertexOf <$> supplied)
             else if k == n then call φ
             else do
                let consumed = n - length stored
@@ -518,21 +522,21 @@ eval = { stmt, program }
                V.Partial _ _ -> error absurd
          _ -> throw $ "Found " <> prettyP u <> ", expected function"
          where
-         call :: V.Fun Unit -> m (GVal s × R.AppTrace R.TraceRef)
+         call :: V.Fun Unit -> m (GVal s × R.AppTrace Vertex)
          call = case _ of
             V.Closure γ ds d@(Def xs s) -> do
                ρ_ds <- closeDefs (singleton q) ρ ds (fv d)
                res × ref <- stmt (ρ <+> ρ_ds <+> args) (singleton q) s
-               pure (reuseAt (asReturns res) × R.Closure (R.ValueRef q) (R.ValueRef <<< fst <$> supplied) (R.StmtRef ref))
+               pure (reuseAt (asReturns res) × R.Closure (fst q) (vertexOf <$> supplied) ref)
                where
                ρ = bindingsAt (q' `followedBy` singleton ClosureEnv) γ
                args = foldl (\ρ1 (x × pu) -> if x == varAnon then ρ1 else ρ1 `unionWith_never` maplet x pu) empty (zip xs (stored <> supplied))
             V.Prim (ForeignOp (name × ForeignOp' { depOp })) -> do
                v' <- depOp (singleton q) (stored <> supplied)
-               pure (v' × R.Primitive name (R.ValueRef q) (R.ValueRef <<< fst <$> supplied))
+               pure (v' × R.Primitive name (fst q) (vertexOf <$> supplied))
             V.Type (T.ClassTy c _) -> askClasses <#> \classes ->
                object classes (controlDep (singleton q)) c (reuseAt <$> (stored <> supplied))
-                  × R.Constructor c (R.ValueRef q) (R.ValueRef <<< fst <$> supplied)
+                  × R.Constructor c (fst q) (vertexOf <$> supplied)
             V.Type _ -> error absurd
             V.Partial _ _ -> error absurd
 
@@ -584,7 +588,7 @@ evalImport enclosing ρ = case _ of
          when (Map.member (snoc q x) modules) (void (load (snoc q x)))
          pure (ρ' <+> maplet x (get x ρ_q))
 
-moduleVal :: forall s. Semiring s => ModuleName -> GVal s × R.ExplanationF (Raw Val) R.TraceRef
+moduleVal :: forall s. Semiring s => ModuleName -> GVal s × R.ExplanationF (Raw Val) Vertex
 moduleVal q = (Val unit (V.Module q) × construct mempty Map.empty) × R.ImplicitValueTrace (R.ModuleValue q)
 
 builtinsEnv :: forall m s. HasModuleStore s m => m EnvAt
@@ -630,4 +634,4 @@ evalProgram ρ classes s =
       (pv × traceRoot) × g <- flip runStateT depGraph do
          ρ' <- builtinsEnv
          eval.program (ρ' <+> ρ) empty s
-      pure { g, out: fst (fst pv), traceRoot }
+      pure { g, out: vertexOf pv, traceRoot }

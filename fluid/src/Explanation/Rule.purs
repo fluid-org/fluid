@@ -10,15 +10,8 @@ import Data.Traversable (class Traversable)
 import Dict (Dict)
 import Expr (Binop, Def, Expr, Pattern, Qualifier, Stmt, Unop)
 import Literal (Literal)
-import Path (Position, Vertex)
 import Types as T
 import Util.Pair (Pair)
-
---values have paths, unlabelled statement vertices don't
-data TraceRef = ValueRef Position | StmtRef Vertex
-
-derive instance Eq TraceRef
-derive instance Ord TraceRef
 
 data ExplanationF v a
    = ExprTrace (ExprTrace a)
@@ -106,7 +99,7 @@ data ImplicitValueTrace a
    | PredefinedMember Name Var
    | ModuleValue Name
    | UnboundMember Name Var
-   | MatrixIndex Int a
+   | MatrixIndex Int
    | ExplodedSequence a
    | ReturnAlias a
 

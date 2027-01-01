@@ -197,21 +197,19 @@ newVertex v δ = do
    modify_ \g -> g { size = size + 1, vals = insert a v g.vals, edges = insert a (vertices δ × δ) g.edges }
    pure a
 
-addExplanation :: forall f s m. MonadState (DepGraph f s) m => Vertex -> R.ExplanationF (f Unit) R.TraceRef -> m Unit
-addExplanation a rule = modify_ \g -> g { explanations = insert a (atomicExplanation (R.ValueRef (a × Nil)) rule) g.explanations }
+addExplanation :: forall f s m. MonadState (DepGraph f s) m => Vertex -> R.ExplanationF (f Unit) Vertex -> m Unit
+addExplanation a rule = modify_ \g -> g { explanations = insert a (atomicExplanation a rule) g.explanations }
 
 --allocate a stmt vertex without a value label or value-dependency edge
-newStmtExplanation :: forall f s m. MonadState (DepGraph f s) m => R.StmtTrace R.TraceRef -> m Vertex
+newStmtExplanation :: forall f s m. MonadState (DepGraph f s) m => R.StmtTrace Vertex -> m Vertex
 newStmtExplanation rule = do
-   size <- gets _.size
-   let a = Vertex size
-   modify_ \g -> g { size = size + 1, explanations = insert a (atomicExplanation (R.StmtRef a) (R.StmtTrace rule)) g.explanations }
+   a <- Vertex <$> gets _.size
+   modify_ \g -> g { size = g.size + 1 }
+   addExplanation a (R.StmtTrace rule)
    pure a
 
-explanationAt :: forall f s. DepGraph f s -> R.TraceRef -> Maybe (Explanation (f Unit))
-explanationAt g (R.ValueRef (a × Nil)) = Map.lookup a g.explanations
-explanationAt _ (R.ValueRef _) = Nothing
-explanationAt g (R.StmtRef a) = Map.lookup a g.explanations
+explanationAt :: forall f s. DepGraph f s -> Vertex -> Maybe (Explanation (f Unit))
+explanationAt g a = Map.lookup a g.explanations
 
 attachDoc :: forall f s m. MonadState (DepGraph f s) m => Vertex -> Vertex -> m Unit
 attachDoc a b = modify_ \g -> g { docs = insert a b g.docs }

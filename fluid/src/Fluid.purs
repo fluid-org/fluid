@@ -135,10 +135,8 @@ dispatchCommand (Explain { file, document, occurrence }) = report file $ stages 
    AsProgram { e, inputs, classes } -> do
       ev <- evalProgram inputs classes e
       vertex <- orThrow (selectVertex ev document occurrence)
-      let
-         state = explanationState ev.g (visible ev)
-         selected = vertex × Nil
-      pure (Just (renderExplanationTree ev.g state selected (explainAt ev.g state selected)))
+      let state = explanationState ev.g (visible ev)
+      pure (Just (renderExplanationTree ev.g state vertex (explainAt ev.g state vertex)))
    AsModule _ _ -> throw "Explaining modules is not supported"
 dispatchCommand (Build { specs, out, timing }) = do
    mkdir' out { recursive: true, mode: permsAll }

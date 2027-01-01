@@ -11,7 +11,6 @@ import Data.Set (Set)
 import Control.Monad.Error.Class (class MonadError)
 import Control.Monad.Writer.Class (class MonadWriter)
 import Control.Monad.Writer.Trans (runWriterT)
-import Data.List (List(..))
 import Data.List.Lazy (replicateM)
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.String (joinWith, trim)
@@ -151,7 +150,7 @@ testDep file query = do
             result <- benchmark "Query" \_ -> do
                let p = vertexOf depGraph eval vertex
                let state = explanationState eval.g (visible eval)
-               pure (renderCollapsed state (explainAt eval.g state (p × Nil)))
+               pure (renderCollapsed state (explainAt eval.g state p))
             pure (result × expect')
       recordDepGraphSize eval.g
       withMsg "expect" $ checkPretty expect actual

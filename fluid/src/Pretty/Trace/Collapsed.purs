@@ -10,6 +10,7 @@ import Data.List (List(..), (:))
 import Data.List as List
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.Set as Set
 import Data.String (Pattern(..), Replacement(..), contains, joinWith, replaceAll)
 import Data.String.CodeUnits as CodeUnits
 import Data.String.CodePoints as String
@@ -20,14 +21,14 @@ import Expr as E
 import Literal (Literal(..))
 import Operator (Operator(..), assoc, binopSymbol, prec, unopSymbol)
 import Parsing.Expr (Assoc(..))
-import Path (Position)
+import Path (Vertex)
 import Pretty (prettyP)
 import Pretty.Doc (config, spaces)
 import Pretty.Trace.Doc (Doc(..), text)
 import Pretty.Trace.Doc as Doc
-import Pretty.Trace.Tree (positionChildren, valueAt, valueSummary)
+import Pretty.Trace.Tree (positionChildren, valueSummary)
 import Explanation.Rule as R
-import Trace.Explain (ExplanationState, containsVisible, contractHidden, isVisibleRoot)
+import Trace.Explain (ExplanationState, containsVisible, contractHidden)
 import Explanation (Explanation(..), reference)
 import Util ((×))
 import Util.Pair (Pair(..))
@@ -37,10 +38,10 @@ import Val as V
 renderCollapsed :: forall v. ExplanationState -> Explanation v -> String
 renderCollapsed state = Doc.render config.lineWidth (const "·") <<< explanationDoc false (\_ -> text) (\_ -> text "·") state
 
-resultSummary :: forall s. DepGraph Val s -> Position -> Maybe String
-resultSummary g (a × path) = valueSummary <<< flip valueAt path <$> Map.lookup a g.vals
+resultSummary :: forall s. DepGraph Val s -> Vertex -> Maybe String
+resultSummary g a = valueSummary <$> Map.lookup a g.vals
 
-renderExplanationTree :: forall s. DepGraph Val s -> ExplanationState -> Position -> Explanation (Val Unit) -> String
+renderExplanationTree :: forall s. DepGraph Val s -> ExplanationState -> Vertex -> Explanation (Val Unit) -> String
 renderExplanationTree g state selected rootExpl =
     joinWith "\n" (Array.fromFoldable (List.reverse lines))
     where
@@ -55,11 +56,11 @@ renderExplanationTree g state selected rootExpl =
 
     render pending output = case pending of
         Nil -> output
-        (position × { target: p@(a × _), marker }) : rest ->
+        (position × { target: a, marker }) : rest ->
             let
                 branch = position.linePrefix <> marker
-                expression × holes = renderNode (contractHidden g state (Hole (R.ValueRef p)))
-                result = resultSummary g p
+                expression × holes = renderNode (contractHidden g state (Hole a))
+                result = resultSummary g a
                 name = label a
                 inlineLabel = maybe "" (_ <> "  ") name
                 inline = expression (columns - String.length (branch <> inlineLabel))
@@ -102,8 +103,8 @@ renderExplanationTree g state selected rootExpl =
         Just result -> expression <> (if isMultiline expression then "\n" else " ") <> "⇓ " <> result
         Nothing -> expression
 
-    renderHole (R.ValueRef p@(a × _))
-        | isVisibleRoot state.visible p && Map.member a g.explanations = Premise p
+    renderHole a
+        | Set.member a state.visible && Map.member a g.vals && Map.member a g.explanations = Premise a
     renderHole ref = bindingText g ref "·"
 
     label a = case Map.lookup a g.docs >>= flip Map.lookup g.vals of
@@ -117,17 +118,16 @@ subscript = CodeUnits.fromCharArray <<< map digit <<< CodeUnits.toCharArray <<< 
     digit ch = fromMaybe ch (toEnum (fromEnum '₀' + fromEnum ch - fromEnum '0'))
 
 -- Annotate recorded reads, not names looked up in a final environment
-bindingText :: forall s hole. DepGraph Val s -> R.TraceRef -> String -> Doc hole
-bindingText g (R.ValueRef (a × Nil)) name = text case Map.lookup a g.vals of
+bindingText :: forall s hole. DepGraph Val s -> Vertex -> String -> Doc hole
+bindingText g a name = text case Map.lookup a g.vals of
         Just value@(Val _ base) -> case base of
             V.Fun _ -> name
             V.Module _ -> name
             V.TypeAlias _ _ -> name
             _ -> name <> "{" <> valueSummary value <> "}"
         Nothing -> name
-bindingText _ _ name = text name
 
-explanationDoc :: forall v hole. Boolean -> (R.TraceRef -> String -> Doc hole) -> (R.TraceRef -> Doc hole) -> ExplanationState -> Explanation v -> Doc hole
+explanationDoc :: forall v hole. Boolean -> (Vertex -> String -> Doc hole) -> (Vertex -> Doc hole) -> ExplanationState -> Explanation v -> Doc hole
 explanationDoc multiline binding renderHole state = case _ of
     Hole ref -> renderHole ref
     Rule ref rule -> ruleText ref 0 rule
@@ -148,7 +148,7 @@ explanationDoc multiline binding renderHole state = case _ of
             R.PredefinedMember name member -> text (dottedName name <> "." <> member)
             R.ModuleValue name -> text (dottedName name)
             R.UnboundMember name member -> text (dottedName name <> "." <> member)
-            R.MatrixIndex i _ -> text (show i)
+            R.MatrixIndex i -> text (show i)
             R.ExplodedSequence expl -> text "explode(" <> render 0 expl <> text ")"
             R.ReturnAlias expl -> render context expl
 
