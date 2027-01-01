@@ -23,40 +23,40 @@ dep_cases =
      }
    , { file: "dependence/collapsed/sq_sum.fld"
      , queries:
-          [ Collapsed Output "sq (· + ·) ▷"
+          [ Collapsed Output "sq (a + b) ▷"
           ]
      }
    , { file: "dependence/collapsed/sq_sum_argument.fld"
      , queries:
           [ Collapsed Output "sq · ▷"
-          , Collapsed (Input "sum") "· + ·"
+          , Collapsed (Input "sum") "a + b"
           ]
      }
    , { file: "dependence/collapsed/sq_sum_body.fld"
      , queries:
-          [ Collapsed Output "sq (· + ·) ▽ return ·"
+          [ Collapsed Output "sq (a + b) ▽ return ·"
           , Collapsed (Input "square") "z × z"
           ]
      }
    , { file: "dependence/collapsed/relu.fld"
      , queries:
-          [ Collapsed Output "relu (· - ·) ▷"
+          [ Collapsed Output "relu (a - b) ▷"
           ]
      }
    , { file: "dependence/collapsed/relu_nonnegative.fld"
      , queries:
-          [ Collapsed Output "(relu (· - ·) ▷, relu (· - ·) ▷)"
+          [ Collapsed Output "(relu (a - b) ▷, relu (a - a) ▷)"
           ]
      }
    , { file: "dependence/collapsed/relu_condition.fld"
      , queries:
           [ Collapsed (Input "negative") "x < 0"
-          , Collapsed Output "relu (· - ·) ▽ if ·: return 0; else: … [not taken]"
+          , Collapsed Output "relu (a - b) ▽ if ·: return 0; else: … [not taken]"
           ]
      }
    , { file: "dependence/collapsed/relu_condition_nonnegative.fld"
      , queries:
-          [ Collapsed Output "relu (· - ·) ▽ if ·: … [not taken]; else: return x"
+          [ Collapsed Output "relu (a - b) ▽ if ·: … [not taken]; else: return x"
           ]
      }
    , { file: "dependence/collapsed/conditional_chain.fld"
@@ -72,7 +72,7 @@ dep_cases =
      }
    , { file: "dependence/collapsed/lookup_alias.fld"
      , queries:
-          [ Collapsed Output "·[1]"
+          [ Collapsed Output "y"
           ]
      }
    , { file: "dependence/collapsed/operator_grouping.fld"

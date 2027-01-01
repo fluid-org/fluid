@@ -41,14 +41,14 @@ resultSummary :: forall s. DepGraph Val s -> Position -> Maybe String
 resultSummary g (a × path) = valueSummary <<< flip valueAt path <$> Map.lookup a g.vals
 
 renderExplanationTree :: forall s. DepGraph Val s -> ExplanationState -> Position -> Explanation (Val Unit) -> String
-renderExplanationTree g state selected expl =
+renderExplanationTree g state selected rootExpl =
     joinWith "\n" (Array.fromFoldable (List.reverse lines))
     where
     columns = config.lineWidth
 
     lines =
         let
-            root × children = renderNode expl
+            root × children = renderNode rootExpl
             line = withResult (root columns) (resultSummary g selected)
         in
             render (positionChildren "" children) (line : Nil)
@@ -153,7 +153,7 @@ explanationDoc multiline binding renderHole state = case _ of
             R.ReturnAlias expl -> render context expl
 
     expressionText ref context = case _ of
-        R.Variable name -> binding ref name
+        R.Variable name -> text name
         R.Literal literal -> text (prettyP literal)
         R.ImLiteral coefficient -> text (prettyP (E.Imaginary coefficient))
         R.Type ty -> text (prettyP ty)

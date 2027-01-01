@@ -26,7 +26,7 @@ import Pretty.Trace.Doc as Doc
 import Test.Util (TestSuite, checkPretty, fluidSrcPaths)
 import Explanation.Rule as R
 import Explanation (Explanation(..), holes)
-import Trace.Explain (ExplanationState, containsVisible, contractHidden, explainAt, explanationState, isExplanationRoot, isPremiseBoundary, isVisibleRoot, resolveReusesUntil)
+import Trace.Explain (ExplanationState, containsVisible, contractHidden, explainAt, explanationState)
 import Types as T
 import Util (check, (×))
 import Val (class MonadProgram, Val, moduleStore, valAt)
@@ -251,21 +251,19 @@ traceTests =
         case contractHidden ev.g (explanationState ev.g (Map.keys ev.g.docs)) (Hole missing) of
            Hole ref -> check (ref == missing) "Unrecorded reference changed identity"
            _ -> check false "Unrecorded reference must remain an explicit hole"
-   , "trace/producer preserves whole closure call" × do
+   , "trace/explanation root preserves whole closure call" × do
         ev <- evaluate (square <> "sq(3)\n") "9"
         let selected = ev.out × Nil
-        check (producerAt ev selected == selected)
-           "Producer search skipped the selected closure call"
         case explainAt ev.g (explanationState ev.g Set.empty) selected of
            Rule root (R.ExprTrace (R.App (R.Closure _ _ _))) ->
               check (root == R.ValueRef selected) "Explanation changed the call root"
            _ -> check false "Expected a closure-call explanation"
-   , "trace/producer preserves conditional" × do
+   , "trace/explanation root preserves conditional" × do
         ev <- evaluate "1 + 2 if True else 0\n" "3"
         let selected = ev.out × Nil
-        check (producerAt ev selected == selected) "Producer search skipped the conditional"
         case explainAt ev.g (explanationState ev.g Set.empty) selected of
-           Rule _ (R.ExprTrace (R.CondTrue _ _ _)) -> pure unit
+           Rule root (R.ExprTrace (R.CondTrue _ _ _)) ->
+              check (root == R.ValueRef selected) "Explanation changed the conditional root"
            _ -> check false "Expected conditional at explanation root"
    , "trace/explanation root preserves selected lookup" × do
         ev <- evaluate "xs: list[list[int]] = @doc(\"xs\") [[1, 4, 8], [3, 2, 17], [0, 14, 6]]\nys: Matrix[int] = [| xs[i][j] for (i, j) in (3, 3) |]\nys[2, 1]\n" "14"
@@ -273,56 +271,63 @@ traceTests =
            selected = ev.out × Nil
            state = explanationState ev.g (Map.keys ev.g.docs)
            expl = explainAt ev.g state selected
-        check (resolveReusesUntil ev.g (isExplanationRoot ev.g) selected == selected) "Explanation skipped the selected matrix lookup"
-        case ruleAt ev (R.ValueRef (producerAt ev selected)) of
-           Just (R.ExprTrace (R.Literal (Int 14))) -> pure unit
-           _ -> check false "Explanation-root policy changed ultimate producer lookup"
         case expl of
            Rule root (R.ExprTrace (R.Subscript _ _)) ->
               check (root == R.ValueRef selected) "Explanation changed the selected lookup reference"
            _ -> check false "Expected the matrix lookup at explanation root"
    , "trace/explanation root preserves attribute access" × do
-        for_
-           [ "p.x\n"
-           , "value: int = p.x\nvalue\n"
-           ]
-           \suffix -> do
-              ev <- evaluate ("from dataclasses import dataclass\n@dataclass\nclass P:\n   x: int\n   y: int\np: P = @doc(\"p\") P(1, 2)\n" <> suffix)
-                 "1"
-              let
-                 selected = ev.out × Nil
-                 state = explanationState ev.g (Map.keys ev.g.docs)
-              case explainAt ev.g state selected of
-                 Rule _ (R.ExprTrace (R.Attribute "x" (Hole ref))) ->
-                    check (documented ev ref) "Attribute explanation lost the visible receiver"
-                 _ -> check false "Expected attribute access at explanation root"
-              checkPretty "·.x" (renderCollapsed state (explainAt ev.g state selected))
-              case ruleAt ev (R.ValueRef (producerAt ev selected)) of
-                 Just (R.ExprTrace (R.Literal (Int 1))) -> pure unit
-                 _ -> check false "Attribute explanation changed ultimate producer lookup"
-   , "trace/automatic visible alias boundary" × do
-        ev <- evaluate "x: int = @doc(\"x\") (3 + 4)\nx * 2\n" "14"
-        let expl = contractHidden ev.g (explanationState ev.g (Map.keys ev.g.docs)) (Hole (R.ValueRef (ev.out × Nil)))
+        ev <- evaluate "from dataclasses import dataclass\n@dataclass\nclass P:\n   x: int\n   y: int\np: P = @doc(\"p\") P(1, 2)\np.x\n" "1"
+        let
+           selected = ev.out × Nil
+           state = explanationState ev.g (Map.keys ev.g.docs)
+           expl = explainAt ev.g state selected
         case expl of
-           Rule _ (R.ExprTrace (R.Binary E.Mul (Hole boundary) _)) ->
-              check (documented ev boundary) "Variable reuse missed the documented boundary"
-           _ -> check false "Expected a visible hole through the variable-read reuse"
+           Rule root (R.ExprTrace (R.Attribute "x" (Rule _ (R.ExprTrace (R.Variable "p"))))) ->
+              check (root == R.ValueRef selected) "Explanation changed the attribute root"
+           _ -> check false "Expected attribute access with a variable lookup as receiver"
+        checkPretty "p.x" (renderCollapsed state expl)
+   , "trace/automatic hidden variable remains a leaf" × do
+        ev <- evaluate "x: int = @doc(\"x\") (3 + 4)\nx * 2\n" "14"
+        let
+           ref = R.ValueRef (ev.out × Nil)
+           state = explanationState ev.g (Map.keys ev.g.docs)
+           expl = contractHidden ev.g state (Hole ref)
+        case expl, ruleAt ev ref of
+           Rule _ (R.ExprTrace (R.Binary E.Mul (Rule lookup (R.ExprTrace (R.Variable "x"))) _)),
+              Just (R.ExprTrace (R.Binary E.Mul original _)) ->
+                 check (lookup == original) "Contraction changed the variable lookup reference"
+           _, _ -> check false "Expected a variable lookup leaf rather than its producer"
+        check (List.null (holes expl)) "Contraction followed a reuse edge to a documented value"
+        checkPretty "x × 2 ⇓ 14" (renderAt ev state (ev.out × Nil))
+   , "trace/automatic visible variable remains a hole" × do
+        ev <- evaluate "x: int = @doc(\"x\") (3 + 4)\nx * 2\n" "14"
+        let ref = R.ValueRef (ev.out × Nil)
+        case ruleAt ev ref of
+           Just (R.ExprTrace (R.Binary E.Mul lookup@(R.ValueRef (a × Nil)) _)) -> do
+              let state = explanationState ev.g (Set.insert a (Map.keys ev.g.docs))
+              case contractHidden ev.g state (Hole ref) of
+                 Rule _ (R.ExprTrace (R.Binary E.Mul (Hole boundary) _)) ->
+                    check (boundary == lookup) "Visible variable lookup was replaced by its producer"
+                 _ -> check false "Expected a hole at the visible variable lookup"
+           _ -> check false "Expected multiplication with a variable lookup premise"
    , "trace/automatic preserves hidden matrix subscript" × do
         ev <- evaluate "kernel: Matrix[int] = [| i * 2 + j + 1 for (i, j) in (2, 2) |]\nkernel[1, 1] * 2\n" "8"
         let expl = contractHidden ev.g (explanationState ev.g Set.empty) (Hole (R.ValueRef (ev.out × Nil)))
         case expl of
            Rule _ (R.ExprTrace (R.Binary E.Mul (Rule _ (R.ExprTrace (R.Subscript _ _))) _)) -> pure unit
            _ -> check false "Contraction erased the hidden matrix subscript"
-   , "trace/producer honours caller stopping condition" × do
+   , "trace/explanation root preserves variable lookup" × do
         ev <- evaluate "x: int = @doc(\"x\") (3 + 4)\nx\n" "7"
         let
            selected = ev.out × Nil
-           visible = Map.keys ev.g.docs
-           boundary = resolveReusesUntil ev.g (isVisibleRoot visible) selected
-        check (documented ev (R.ValueRef boundary)) "Reuse traversal passed the requested boundary"
-        case ruleAt ev (R.ValueRef (producerAt ev selected)) of
-           Just (R.ExprTrace (R.Binary E.Add _ _)) -> pure unit
-           _ -> check false "Root producer lookup did not pass the documentation wrapper"
+           state = explanationState ev.g (visible ev)
+           expl = explainAt ev.g state selected
+        case expl of
+           Rule root (R.ExprTrace (R.Variable "x")) ->
+              check (root == R.ValueRef selected) "Explanation replaced the selected variable lookup"
+           _ -> check false "Expected a variable lookup at the explanation root"
+        check (List.null (holes expl)) "Variable lookup introduced explanation premises"
+        checkPretty "x ⇓ 7" (renderAt ev state selected)
    , "trace/explanation state excludes visible arguments from callee" × do
         ev <- evaluate (square <> "sq(@doc(\"argument\") 3)\n") "9"
         let state = explanationState ev.g (Map.keys ev.g.docs)
@@ -352,8 +357,8 @@ traceTests =
            _ -> check false "Expected relu application at explanation root"
         check
            (renderAt ev state (ev.out × Nil) ==
-              "relu (·₁ - ·₂) ▽\n  if ·₃:\n    return 0\n  else: … [not taken]\n⇓ 0\n├─ ₁ a  1 ⇓ 1\n├─ ₂ b  2 ⇓ 2\n└─ ₃ negative  x{-1} < 0 ⇓ True")
-           "Expected an indented taken body and numbered references for both inputs and the condition"
+              "relu (a - b) ▽\n  if ·:\n    return 0\n  else: … [not taken]\n⇓ 0\n└─ negative  x < 0 ⇓ True")
+           "Expected an indented taken body with only the direct condition premise"
    , "trace/untaken multiline source stays compressed" × do
         ev <- evaluate "def example(x: int) -> int:\n   if @doc(\"negative\") (x < 0):\n      return 0\n   else:\n      a: int = x + 1\n      b: int = a * 2\n      if b > 10:\n         return b\n      else:\n         return b + 1\nexample(-1)\n" "0"
         let state = explanationState ev.g (visible ev)
@@ -412,23 +417,23 @@ traceTests =
            hidden = explanationState ev.g Set.empty
         checkPretty "{key: len(key) for key in [\"a\", \"bb\"]} ▷"
            (renderCollapsed hidden (explainAt ev.g hidden (ev.out × Nil)))
-   , "trace/inline bindings retain captured values" × do
+   , "trace/hidden captured variable values" × do
         ev <- evaluate "from typing import Callable\ndef make(x: int) -> Callable[[int], int]:\n   return lambda y: x * y\nfirst: Callable[[int], int] = make(2)\nsecond: Callable[[int], int] = make(5)\nfirst(3)\n" "6"
-        checkBodyBindings ev (R.ValueRef (ev.out × Nil)) "x{2} × y{3} ⇓ 6"
-   , "trace/inline bindings distinguish repeated calls" × do
+        checkBodyExplanation ev (R.ValueRef (ev.out × Nil)) "x × y ⇓ 6"
+   , "trace/hidden variable values in repeated calls" × do
         ev <- evaluate "def sq(x: int) -> int:\n   return x * x\n(sq(2), sq(5))\n" "(4, 25)"
         case ruleAt ev (R.ValueRef (ev.out × Nil)) of
            Just (R.ExprTrace (R.TupleLiteral (first : second : Nil))) -> do
-              checkBodyBindings ev first "x{2} × x{2} ⇓ 4"
-              checkBodyBindings ev second "x{5} × x{5} ⇓ 25"
+              checkBodyExplanation ev first "x × x ⇓ 4"
+              checkBodyExplanation ev second "x × x ⇓ 25"
            _ -> check false "Expected two recorded applications"
-   , "trace/inline bindings respect parameter scope" × do
+   , "trace/hidden variable values respect parameter scope" × do
         ev <- evaluate "x: int = 99\ndef sq(x: int) -> int:\n   return x * x\nsq(2)\n" "4"
-        checkBodyBindings ev (R.ValueRef (ev.out × Nil)) "x{2} × x{2} ⇓ 4"
-   , "trace/inline bindings bound container previews" × do
+        checkBodyExplanation ev (R.ValueRef (ev.out × Nil)) "x × x ⇓ 4"
+   , "trace/hidden variable container value" × do
         ev <- evaluate "xs: list[int] = [1, 2, 3, 4, 5]\nlen(xs)\n" "5"
         let state = explanationState ev.g Set.empty
-        checkPretty "len xs{[1, 2, 3, …] (5 items)} ⇓ 5" (renderAt ev state (ev.out × Nil))
+        checkPretty "len xs ⇓ 5" (renderAt ev state (ev.out × Nil))
    , "trace/explanation node displays selected result" × do
         ev <- evaluate "xs: list[int] = [2, 5]\nxs\n" "[2, 5]"
         let state = explanationState ev.g Set.empty
@@ -442,10 +447,10 @@ traceTests =
         let selected = ev.out × Nil
         check
            (renderExplanationTree ev.g state selected (explainAt ev.g state selected) ==
-              "sq · ▷ ⇓ 9\n└─ sum  ·₁ + ·₂ ⇓ 3\n   ├─ ₁ a  1 ⇓ 1\n   └─ ₂ b  2 ⇓ 2")
-           "Expected the documented sum and both inputs under the suppressed call"
+              "sq · ▷ ⇓ 9\n└─ sum  a + b ⇓ 3")
+           "Expected only the directly documented sum under the suppressed call"
    , "trace/explanation tree prints each premise occurrence" × do
-        ev <- evaluate "a: int = @doc(\"a\") 2\nb: int = @doc(\"b\") (a + a)\na + b\n" "6"
+        ev <- evaluate "(@doc(\"a\") 2) + (@doc(\"b\") ((@doc(\"a\") 2) + (@doc(\"a\") 2)))\n" "6"
         let state = explanationState ev.g (visible ev)
         let selected = ev.out × Nil
         check
@@ -466,21 +471,15 @@ traceTests =
         check
            ( renderAt ev state selected == joinWith "\n"
                 [ "outer 3 ▽"
-                , "  y = ·₁"
-                , "  return ·₂ + 1"
+                , "  y = ·"
+                , "  return y + 1"
                 , "⇓ 9"
-                , "├─ ₁ intermediate"
-                , "│  inner x{3} ▽"
-                , "│    z = x{3} + 1"
-                , "│    return ·"
-                , "│  ⇓ 8"
-                , "│  └─ product  z{4} × 2 ⇓ 8"
-                , "└─ ₂ intermediate"
-                , "   inner x{3} ▽"
-                , "     z = x{3} + 1"
+                , "└─ intermediate"
+                , "   inner x ▽"
+                , "     z = x + 1"
                 , "     return ·"
                 , "   ⇓ 8"
-                , "   └─ product  z{4} × 2 ⇓ 8"
+                , "   └─ product  z × 2 ⇓ 8"
                 ]
            )
            "Expected multiline child explanations to start below their doc label"
@@ -517,17 +516,17 @@ traceTests =
         check
            (contains (Pattern (joinWith "\n"
               [ "[|"
-              , "  ▽·₁ + long_binding_for_visible_cells{2} + i{0},"
-              , "  ▽·₂ + long_binding_for_visible_cells{2} + i{0},"
-              , "  ▽·₃ + long_binding_for_visible_cells{2} + i{0}"
+              , "  ▽·₁ + long_binding_for_visible_cells + i,"
+              , "  ▽·₂ + long_binding_for_visible_cells + i,"
+              , "  ▽·₃ + long_binding_for_visible_cells + i"
               , "|]"
               , "⇓ <matrix 1x3>"
               ])) rendered)
            "Expected each long matrix cell on a separate line"
-   , "trace/inline bindings quote string values" × do
+   , "trace/hidden variable string value" × do
         ev <- evaluate "s: str = \"a{b}\"\nlen(s)\n" "4"
         let state = explanationState ev.g Set.empty
-        checkPretty "len s{\"a{b}\"} ⇓ 4" (renderAt ev state (ev.out × Nil))
+        checkPretty "len s ⇓ 4" (renderAt ev state (ev.out × Nil))
    ]
    where
    square = "def sq(z: int) -> int:\n   return z * z\n"
@@ -535,12 +534,8 @@ traceTests =
    renderAt :: Eval -> ExplanationState -> Position -> String
    renderAt ev state selected = renderExplanationTree ev.g state selected (explainAt ev.g state selected)
 
-   -- Resolve without visibility to exercise the existing producer policy.
-   producerAt :: Eval -> Position -> Position
-   producerAt ev = resolveReusesUntil ev.g (isPremiseBoundary ev.g Set.empty)
-
-   checkBodyBindings :: Eval -> R.TraceRef -> String -> m Unit
-   checkBodyBindings ev ref expected = case ruleAt ev ref of
+   checkBodyExplanation :: Eval -> R.TraceRef -> String -> m Unit
+   checkBodyExplanation ev ref expected = case ruleAt ev ref of
       Just (R.ExprTrace (R.App (R.Closure _ _ bodyRef))) -> do
          returned <- returnBody ev bodyRef
          case returned of
