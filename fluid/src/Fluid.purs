@@ -42,7 +42,6 @@ import Options.Applicative.Builder (info)
 import Parse (parseModule, parseProgram)
 import Path (Vertex)
 import Pretty (prettyP)
-import Pretty.Trace.Tree (renderTrace)
 import Pretty.Trace.Collapsed (renderExplanationTree)
 import Expr (Module) as E
 import SExpr (Import(..)) as S
@@ -69,7 +68,7 @@ type ExplainArgs =
    , occurrence :: Maybe Int
    }
 
-data Command = Parse_ FileArgs | Check FileArgs | Evaluate FileArgs | Trace_ FileArgs | Explain ExplainArgs | Build BuildArgs | Manifest (NonEmptyList String)
+data Command = Parse_ FileArgs | Check FileArgs | Evaluate FileArgs | Explain ExplainArgs | Build BuildArgs | Manifest (NonEmptyList String)
 
 parseFileArgs :: Parser FileArgs
 parseFileArgs = ado
@@ -117,7 +116,6 @@ commandParser = subparser
    ( command "parse" (info (Parse_ <$> parseFileArgs) (progDesc "Parse a file and print it back"))
         <> command "check" (info (Check <$> parseFileArgs) (progDesc "Check a file statically, with the exit codes of a PurePy checker"))
         <> command "evaluate" (info (Evaluate <$> parseFileArgs) (progDesc "Check and evaluate a file, printing its value; exit 1 on failure"))
-        <> command "trace" (info ((Trace_ <$> parseFileArgs) <**> helper) (progDesc "Evaluate a program and print its recorded rule graph"))
         <> command "explain" (info ((Explain <$> parseExplainArgs) <**> helper) (progDesc "Explain a selected value without changing visibility"))
         <> command "build" (info (Build <$> parseBuildArgs) (progDesc "Write the figure graph of each figure"))
         <> command "manifest" (info (Manifest <$> parseManifest) (progDesc "Write manifest.json into each directory with .fld files beneath it"))
@@ -133,10 +131,6 @@ dispatchCommand (Check args) = report args (stages args (const (pure Nothing)))
 dispatchCommand (Evaluate args) = report args $ stages args case _ of
    AsProgram { e, inputs, classes } -> evalProgram inputs classes e <#> \{ g, out } -> Just (prettyP (valAt g out))
    AsModule q { modules, classes } -> withClasses classes (loadTopLevel modules (S.Import q Nothing : Nil)) $> Nothing
-dispatchCommand (Trace_ args) = report args $ stages args case _ of
-   AsProgram { e, inputs, classes } -> Just <<< renderTrace <$> evalProgram inputs classes e
-   AsModule _ _ -> throw "Tracing modules is not supported"
-
 dispatchCommand (Explain { file, document, occurrence }) = report file $ stages file case _ of
    AsProgram { e, inputs, classes } -> do
       ev <- evalProgram inputs classes e
