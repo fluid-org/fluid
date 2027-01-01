@@ -11,6 +11,7 @@ import Data.Set (Set)
 import Control.Monad.Error.Class (class MonadError)
 import Control.Monad.Writer.Class (class MonadWriter)
 import Control.Monad.Writer.Trans (runWriterT)
+import Data.List (List(..))
 import Data.List.Lazy (replicateM)
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.String (joinWith, trim)
@@ -19,7 +20,7 @@ import Data.String.CodePoints (takeWhile) as S
 import Data.Tuple (fst)
 import Effect.Exception (Error)
 import Eval (Eval, documentedAs, evalProgram, visible, visibleGraph)
-import DepGraph (DepGraph, Labelling, bwd, fwd, paths, positions, selected)
+import DepGraph (DepGraph, Labelling, bwd, fwd, selected)
 import File (File, Folder(..), loadFile)
 import Lattice (class BotOf, class MeetSemilattice, class Neg, DepKind(..), botOf, 𝔹)
 import Module (Config, prepConfig, throwParseFailure)
@@ -67,11 +68,11 @@ data VertexSpec
    | Doc VertexSpec
 
 -- Dependence queries use showDeps: data ⸨ ⸩, control ⟪ ⟫.
--- Collapsed queries inspect one value position without changing visibility.
+-- Collapsed queries explain a visible value.
 data Query
    = Bwd VertexSpec (ObjArg -> Selector Val) String
    | Fwd VertexSpec (ObjArg -> Selector Val) String
-   | Collapsed VertexSpec Path String
+   | Collapsed VertexSpec String
 
 type DepSpec = { file :: String, queries :: Array Query }
 
@@ -79,7 +80,7 @@ depName :: String -> Query -> String
 depName file = case _ of
    Bwd vertex _ _ -> file <> ", bwd from " <> name vertex
    Fwd vertex _ _ -> file <> ", fwd from " <> name vertex
-   Collapsed vertex path _ -> file <> ", collapsed at " <> name vertex <> " " <> show path
+   Collapsed vertex _ -> file <> ", collapsed at " <> name vertex
    where
    name = case _ of
       Output -> "output"
@@ -143,16 +144,14 @@ testDep file query = do
       actual × expect <- case query of
          Bwd vertex δv expect' -> (_ × expect') <$> queryGraph (\graph -> bwd graph (selection depGraph eval vertex δv))
          Fwd vertex δv expect' -> (_ × expect') <$> queryGraph (\graph -> fwd graph (selection depGraph eval vertex δv))
-         Collapsed vertex path expect' -> do
+         Collapsed vertex expect' -> do
             when timing.benchmark do
                graph <- benchmark "Visible" \_ -> pure (visibleGraph eval)
                recordVisibleGraphSize graph
             result <- benchmark "Query" \_ -> do
                let p = vertexOf depGraph eval vertex
-               check (any (fst >>> (_ == path)) (positions (paths (valAt eval.g p))))
-                  ("Collapsed query has no value at path " <> show path)
                let state = explanationState eval.g (visible eval)
-               pure (renderCollapsed state (explainAt eval.g state (p × path)))
+               pure (renderCollapsed state (explainAt eval.g state (p × Nil)))
             pure (result × expect')
       recordDepGraphSize eval.g
       withMsg "expect" $ checkPretty expect actual

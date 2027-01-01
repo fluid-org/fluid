@@ -95,21 +95,10 @@ let overrides = { parsing = upstream.parsing // { version = "v11.0.0" } }
 
 let additions =
       { js-promise-aff =
-        { dependencies =
-          [ "aff"
-          , "control"
-          , "effect"
-          , "either"
-          , "exceptions"
-          , "foreign"
-          , "js-promise"
-          , "maybe"
-          , "prelude"
-          , "transformers"
-          ]
+        { dependencies = [ "prelude" ]
         , repo =
             "https://github.com/purescript-contrib/purescript-js-promise-aff.git"
-        , version = "v1.0.1"
+        , version = "v4.0.0"
         }
       , optparse =
         { dependencies =

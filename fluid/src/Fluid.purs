@@ -25,9 +25,8 @@ import Effect (Effect)
 import Effect.Aff (Aff, Error, message, runAff_, try)
 import Effect.Class (liftEffect)
 import Effect.Class.Console (log, logShow)
-import Eval (evalProgram, visible)
+import Eval (Eval, documentedAs, evalProgram, visible)
 import File (File(..), Folder(..), emptyFileCxt, fileCxtIn, loadFile, loadManifest, modulePath, withClasses, withRoots)
-import Fluid.Interactive (runSession)
 import Classes (ClassTable)
 import Data.Map (Map)
 import Module (Config, ParseFailure(..), loadTopLevel, prepConfig, prepModule)
@@ -37,27 +36,19 @@ import Node.Encoding (Encoding(..))
 import Node.FS.Aff (mkdir', readTextFile, writeTextFile)
 import Node.FS.Perms (permsAll)
 import Node.Path (basenameWithoutExt, concat, dirname)
-import Node.Process (exit', lookupEnv)
-import Options.Applicative (Parser, command, execParser, fullDesc, header, help, helper, int, long, metavar, option, progDesc, short, some, strArgument, strOption, subparser, switch, value, (<**>))
+import Node.Process (exit')
+import Options.Applicative (Parser, command, execParser, fullDesc, header, help, helper, int, long, metavar, option, progDesc, short, some, strArgument, strOption, subparser, switch, (<**>))
 import Options.Applicative.Builder (info)
 import Parse (parseModule, parseProgram)
-import Path (Vertex(..))
+import Path (Vertex)
 import Pretty (prettyP)
 import Pretty.Trace.Tree (renderTrace)
-import Pretty.Doc (config)
-import Pretty.Trace.Collapsed (renderExplanationTreeAtWidth)
-import Pretty.Trace.Doc (ReferenceStyle(..))
+import Pretty.Trace.Collapsed (renderExplanationTree)
 import Expr (Module) as E
 import SExpr (Import(..)) as S
-import Trace (TraceRef(..))
-import Trace.Explain (contractHidden, explainAt, explanationState)
-import Trace.Select (selectPosition)
-import Trace.Term (TraceTerm(..), reference)
-import Util (type (×), orElse, orThrow, throw, withMsg, (×))
+import Trace.Explain (explainAt, explanationState)
+import Util (type (×), MayFail, orElse, orThrow, throw, withMsg, (×))
 import Val (valAt)
-
-foreign import stdoutIsTTY :: Effect Boolean
-foreign import stdoutColumns :: Effect Int
 
 type FileArgs =
    { local :: Boolean
@@ -74,12 +65,8 @@ type BuildArgs =
 
 type ExplainArgs =
    { file :: FileArgs
-   , vertex :: Maybe Vertex
    , document :: Maybe String
    , occurrence :: Maybe Int
-   , at :: String
-   , showRefs :: Boolean
-   , interactive :: Boolean
    }
 
 data Command = Parse_ FileArgs | Check FileArgs | Evaluate FileArgs | Trace_ FileArgs | Explain ExplainArgs | Build BuildArgs | Manifest (NonEmptyList String)
@@ -102,13 +89,25 @@ parseBuildArgs = ado
 parseExplainArgs :: Parser ExplainArgs
 parseExplainArgs = ado
    file <- parseFileArgs
-   vertex <- optional (Vertex <$> option int (long "vertex" <> metavar "ID" <> help "Explain a value vertex by its numeric ID from fluid trace"))
    document <- optional (strOption (long "doc" <> metavar "NAME" <> help "Select a documented value instead of the output"))
    occurrence <- optional (option int (long "occurrence" <> metavar "N" <> help "Zero-based occurrence of a repeated documentation label"))
-   at <- strOption (long "at" <> metavar "PATH" <> value "" <> help "Value path, e.g. [0][1], [2,2], [\"key\"] or .field; indices are zero-based")
-   showRefs <- switch (long "show-refs" <> help "Show trace references for premises, operations and suppressed executions")
-   interactive <- switch (long "interactive" <> help "Start an interactive explanation session")
-   in { file, vertex, document, occurrence, at, showRefs, interactive }
+   in { file, document, occurrence }
+
+selectVertex :: Eval -> Maybe String -> Maybe Int -> MayFail Vertex
+selectVertex ev document occurrence = case document, occurrence of
+   Nothing, Just _ -> Left "--occurrence requires --doc"
+   Nothing, Nothing -> Right ev.out
+   Just name, occ ->
+      let matches = documentedAs ev.g name
+      in case occ of
+         Just i | i < 0 -> Left "--occurrence must be non-negative"
+         Just i -> case Array.index matches i of
+            Just matching -> Right matching
+            Nothing -> Left ("No occurrence " <> show i <> " for documented value " <> show name)
+         Nothing -> case matches of
+            [] -> Left ("No documented value named " <> show name)
+            [ matching ] -> Right matching
+            _ -> Left ("Documented value " <> show name <> " has " <> show (Array.length matches) <> " occurrences; select one with --occurrence")
 
 parseManifest :: Parser (NonEmptyList String)
 parseManifest = some (strArgument (metavar "DIR" <> help "Directory to write manifests under"))
@@ -138,24 +137,14 @@ dispatchCommand (Trace_ args) = report args $ stages args case _ of
    AsProgram { e, inputs, classes } -> Just <<< renderTrace <$> evalProgram inputs classes e
    AsModule _ _ -> throw "Tracing modules is not supported"
 
-dispatchCommand (Explain { file, vertex, document, occurrence, at, showRefs, interactive }) = report file $ stages file case _ of
+dispatchCommand (Explain { file, document, occurrence }) = report file $ stages file case _ of
    AsProgram { e, inputs, classes } -> do
       ev <- evalProgram inputs classes e
-      selected <- orThrow (selectPosition ev vertex document occurrence at)
-      style <- liftEffect (referenceStyle (showRefs || interactive))
-      width <- liftEffect stdoutColumns
+      vertex <- orThrow (selectVertex ev document occurrence)
       let
          state = explanationState ev.g (visible ev)
-         columns = if width > 0 then width else config.lineWidth
-         render current position =
-            let term = case vertex, position of
-                   Just _, _ × Nil -> contractHidden ev.g current (Hole (ValueRef position))
-                   _, _ -> explainAt ev.g current position
-            in { root: reference term, output: renderExplanationTreeAtWidth columns style ev.g current position term }
-      if interactive then do
-         lift (runSession ev.g state selected render)
-         pure Nothing
-      else pure (Just (render state selected).output)
+         selected = vertex × Nil
+      pure (Just (renderExplanationTree ev.g state selected (explainAt ev.g state selected)))
    AsModule _ _ -> throw "Explaining modules is not supported"
 dispatchCommand (Build { specs, out, timing }) = do
    mkdir' out { recursive: true, mode: permsAll }
@@ -184,16 +173,6 @@ report { local, fluidSrcPaths } action = do
    code × msg <- runNodeT emptyFileCxt $ withRoots (srcPaths local fluidSrcPaths) action
    for_ msg log
    liftEffect (exit' code)
-
-referenceStyle :: Boolean -> Effect ReferenceStyle
-referenceStyle false = pure ReusedRefs
-referenceStyle true = do
-   tty <- stdoutIsTTY
-   noColour <- lookupEnv "NO_COLOR"
-   terminal <- lookupEnv "TERM"
-   pure if tty && not (maybe false (_ /= "") noColour) && terminal /= Just "dumb"
-      then ColouredRefs
-      else PlainRefs
 
 main :: Effect Unit
 main = runAff_ callback (dispatchCommand =<< liftEffect (execParser opts))

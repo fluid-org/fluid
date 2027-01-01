@@ -1,4 +1,4 @@
-module Pretty.Trace.Doc (Doc(..), ReferenceStyle(..), RegionKind(..), dimReference, text, render) where
+module Pretty.Trace.Doc (Doc(..), text, render) where
 
 import Prelude
 import Control.Apply (lift2)
@@ -11,8 +11,6 @@ import Data.String (Pattern(..), Replacement(..), contains, joinWith, replaceAll
 import Data.String.CodePoints as String
 import Data.Traversable (class Traversable)
 import Pretty.Doc (config, spaces)
-import Pretty.Trace.Tree (refName)
-import Trace (TraceRef)
 
 data Doc hole
     = Empty
@@ -26,17 +24,6 @@ data Doc hole
     | CalleeBody (Doc hole)
     | Delimited String String (Array (Doc hole))
     | Matrix (Array (Array (Doc hole)))
-    | Region RegionKind TraceRef (Doc hole)
-
-data RegionKind = Operation | Suffix | Unmarked
-
-data ReferenceStyle = ReusedRefs | PlainRefs | ColouredRefs
-
-derive instance Eq ReferenceStyle
-
-dimReference :: ReferenceStyle -> String -> String
-dimReference ColouredRefs value = "\x1b[2m" <> value <> "\x1b[22m"
-dimReference _ value = value
 
 derive instance Functor Doc
 derive instance Foldable Doc
@@ -54,13 +41,10 @@ text = Text
 -- A line width is needed only for fragments that fit on a single line.
 newtype Layout = Layout { width :: Maybe Int, lastWidth :: Int, output :: Output }
 
--- Keep trace references through layout so the output stage can style them.
 data Output
     = Characters String
     | Beside Output Output
     | Indent Output
-    | Bracketed TraceRef Output
-    | ReferenceSuffix TraceRef Output
 
 instance Semigroup Layout where
     append (Layout left) (Layout right) = Layout
@@ -72,9 +56,9 @@ instance Semigroup Layout where
 instance Monoid Layout where
     mempty = characters ""
 
-render :: forall hole. ReferenceStyle -> Int -> (hole -> String) -> Doc hole -> String
-render style columns label doc = case layout columns columns doc of
-    Layout laidOut -> write style laidOut.output
+render :: forall hole. Int -> (hole -> String) -> Doc hole -> String
+render columns label doc = case layout columns columns doc of
+    Layout laidOut -> write laidOut.output
     where
     layout width available = case _ of
         Empty -> mempty
@@ -119,25 +103,8 @@ render style columns label doc = case layout columns columns doc of
             let
                 inner = width - config.indentation
                 laidOut = map (map (layout inner inner)) rows
-            in delimited available "[|" "|]" " " (Array.concat laidOut) \_ -> matrixLines inner laidOut
-        Region kind ref body -> case style, kind, body of
-            ReusedRefs, _, _ -> layout width available body
-            _, Unmarked, _ -> layout width available body
-            _, Operation, Grouping grouped ->
-                parentheses (annotate ref 2 (Bracketed ref)
-                    (finishGrouping (layout width (available - String.length (refName ref) - 4) grouped)))
-            _, Operation, _ ->
-                annotate ref 2 (Bracketed ref) (layout width (available - String.length (refName ref) - 2) body)
-            _, Suffix, _ ->
-                annotate ref 0 (ReferenceSuffix ref) (layout width (available - String.length (refName ref)) body)
-
-    annotate ref delimiters wrap (Layout laidOut) =
-        let idWidth = String.length (refName ref)
-        in Layout
-            { width: (\used -> used + idWidth + delimiters) <$> laidOut.width
-            , lastWidth: laidOut.lastWidth + idWidth + if isNothing laidOut.width then div delimiters 2 else delimiters
-            , output: wrap laidOut.output
-            }
+            in
+                delimited available "[|" "|]" " " (Array.concat laidOut) \_ -> matrixLines inner laidOut
 
     remaining width available (Layout result) =
         fromMaybe (width - result.lastWidth) ((available - _) <$> result.width)
@@ -208,35 +175,18 @@ block (Layout body) = Layout
     , output: Indent (Beside (Characters "\n") body.output)
     }
 
-type WriteFrame = { indent :: Int, depth :: Int, output :: Output }
+type WriteFrame = { indent :: Int, output :: Output }
 
-write :: ReferenceStyle -> Output -> String
-write style output = joinWith "" (Array.fromFoldable (List.reverse (collect initial Nil)))
+write :: Output -> String
+write output = joinWith "" (Array.fromFoldable (List.reverse (collect initial Nil)))
     where
-    initial = { indent: 0, depth: 0, output } : Nil
+    initial = { indent: 0, output } : Nil
 
     collect :: List WriteFrame -> List String -> List String
     collect Nil chunks = chunks
-    collect (frame@{ indent, depth, output: part } : rest) chunks = case part of
+    collect (frame@{ indent, output: part } : rest) chunks = case part of
         Characters value ->
             let indented = if indent == 0 then value else replaceAll (Pattern "\n") (Replacement ("\n" <> spaces indent)) value
             in collect rest (indented : chunks)
         Beside first second -> collect ((frame { output = first }) : (frame { output = second }) : rest) chunks
         Indent body -> collect ((frame { indent = indent + config.indentation, output = body }) : rest) chunks
-        Bracketed ref body ->
-            let id = refName ref
-            in collect ((frame { depth = depth + 1, output = body }) :
-                (frame { output = Characters (bracket depth ("⟧" <> id)) }) : rest)
-                (bracket depth "⟦" : chunks)
-        ReferenceSuffix ref body ->
-            collect ((frame { output = body }) :
-                (frame { output = Characters (dimReference style (refName ref)) }) : rest) chunks
-
-    bracket depth marker = case style of
-        ColouredRefs ->
-            let code = case depth `mod` 3 of
-                    0 -> "36"
-                    1 -> "35"
-                    _ -> "33"
-            in "\x1b[" <> code <> "m" <> dimReference style marker <> "\x1b[39m"
-        _ -> marker

@@ -3,9 +3,6 @@ module Test.Specs.Dependence where
 import Prelude
 
 import App.Util.Selector (dict, dictKey, dictVal, listElement, list, matrixElement, select, tupleElement, select', (>.>))
-import Data.List (List(..), (:))
-import Path (Step(..))
-
 import Types.Defs (cParagraph, f_fragments)
 import Test.Util (DepSpec, Query(..), VertexSpec(..))
 
@@ -13,88 +10,79 @@ dep_cases :: Array DepSpec
 dep_cases =
    [ { file: "dependence/collapsed/sq.fld"
      , queries:
-          [ Collapsed Output Nil "sq · ▷"
-          , Collapsed (Input "argument") Nil "3"
+          [ Collapsed Output "sq · ▷"
+          , Collapsed (Input "argument") "3"
           , Bwd Output (\_ -> select) "⸨3⸩\n⸨9⸩"
           ]
      }
    , { file: "dependence/collapsed/sq_body.fld"
      , queries:
-          [ Collapsed Output Nil "sq 3 ▽ return ·"
-          , Collapsed (Input "product") Nil "z × z"
+          [ Collapsed Output "sq 3 ▽ return ·"
+          , Collapsed (Input "product") "z × z"
           ]
      }
    , { file: "dependence/collapsed/sq_sum.fld"
      , queries:
-          [ Collapsed Output Nil "sq (· + ·) ▷"
+          [ Collapsed Output "sq (· + ·) ▷"
           ]
      }
    , { file: "dependence/collapsed/sq_sum_argument.fld"
      , queries:
-          [ Collapsed Output Nil "sq · ▷"
-          , Collapsed (Input "sum") Nil "· + ·"
+          [ Collapsed Output "sq · ▷"
+          , Collapsed (Input "sum") "· + ·"
           ]
      }
    , { file: "dependence/collapsed/sq_sum_body.fld"
      , queries:
-          [ Collapsed Output Nil "sq (· + ·) ▽ return ·"
-          , Collapsed (Input "square") Nil "z × z"
+          [ Collapsed Output "sq (· + ·) ▽ return ·"
+          , Collapsed (Input "square") "z × z"
           ]
      }
    , { file: "dependence/collapsed/relu.fld"
      , queries:
-          [ Collapsed Output Nil "relu (· - ·) ▷"
+          [ Collapsed Output "relu (· - ·) ▷"
           ]
      }
    , { file: "dependence/collapsed/relu_nonnegative.fld"
      , queries:
-          [ Collapsed Output (Element 0 : Nil) "relu (· - ·) ▷"
-          , Collapsed Output (Element 1 : Nil) "relu (· - ·) ▷"
+          [ Collapsed Output "(relu (· - ·) ▷, relu (· - ·) ▷)"
           ]
      }
    , { file: "dependence/collapsed/relu_condition.fld"
      , queries:
-          [ Collapsed (Input "negative") Nil "x < 0"
-          , Collapsed Output Nil "relu (· - ·) ▽ if ·: return 0; else: … [not taken]"
+          [ Collapsed (Input "negative") "x < 0"
+          , Collapsed Output "relu (· - ·) ▽ if ·: return 0; else: … [not taken]"
           ]
      }
    , { file: "dependence/collapsed/relu_condition_nonnegative.fld"
      , queries:
-          [ Collapsed Output Nil "relu (· - ·) ▽ if ·: … [not taken]; else: return x"
+          [ Collapsed Output "relu (· - ·) ▽ if ·: … [not taken]; else: return x"
           ]
      }
    , { file: "dependence/collapsed/conditional_chain.fld"
      , queries:
-          [ Collapsed Output Nil
+          [ Collapsed Output
                "classify 5 ▽ if ·: … [not taken]; elif ·: return 1; elif @doc(\"unreached\") x < 20 [not evaluated]: … [not taken]; else: … [not taken]"
           ]
      }
    , { file: "dependence/collapsed/conditional_no_else.fld"
      , queries:
-          [ Collapsed Output Nil "choose 1 ▽ if ·: … [not taken]; return x"
+          [ Collapsed Output "choose 1 ▽ if ·: … [not taken]; return x"
           ]
      }
    , { file: "dependence/collapsed/lookup_alias.fld"
      , queries:
-          [ Collapsed Output Nil "·[1]"
-          ]
-     }
-   , { file: "dependence/collapsed/lookup_nested.fld"
-     , queries:
-          [ Collapsed Output (Element 0 : Element 0 : Nil) "·[1]"
+          [ Collapsed Output "·[1]"
           ]
      }
    , { file: "dependence/collapsed/operator_grouping.fld"
      , queries:
-          [ Collapsed Output (Element 0 : Nil) "(1 + 2) × 3"
-          , Collapsed Output (Element 1 : Nil) "10 - (3 - 1)"
-          , Collapsed Output (Element 2 : Nil) "2 ** 3 ** 2"
-          , Collapsed Output (Element 3 : Nil) "(-2) ** 2"
+          [ Collapsed Output "((1 + 2) × 3, 10 - (3 - 1), 2 ** 3 ** 2, (-2) ** 2)"
           ]
      }
    , { file: "dependence/collapsed/documented_yields.fld"
      , queries:
-          [ Collapsed Output Nil
+          [ Collapsed Output
                "[@doc(\"square\") x * x for x in range(0, 3)] ▽ generator builtins.range(0, 3) [▽·, ▽·, ▽·]"
           ]
      }
@@ -425,12 +413,8 @@ dep_cases =
      }
    , { file: "dependence/convolution/intermediate.fld"
      , queries:
-          [ Collapsed Output (MatrixElement 2 2 : Nil)
-               "(matrix_sum (inter_matrix (m, n) ▽ return ·) ▷) quot (k_i × k_j)"
-          , Collapsed (Intermediate 4) Nil
+          [ Collapsed (Intermediate 4)
                "[| ▷, ▷, ▷, ▷, ▷, ▷, ▷, ▷, ▷ |]"
-          , Collapsed (Intermediate 4) (MatrixElement 1 1 : Nil)
-               "(lookup (m + i - half_i, n + j - half_j, ·) ▷) × ·[i, j]"
           , Bwd (Intermediate 4) (\_ -> matrixElement 1 1 select)
                """
                ⟪-2, -1, 0,
