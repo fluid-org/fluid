@@ -7,16 +7,17 @@ import Data.List (List, singleton)
 import Trace as Tr
 
 --the TraceRef in Rule accomodates expansion
-data TraceTerm v = Hole Tr.TraceRef | Rule Tr.TraceRef (Tr.Trace v (TraceTerm v))
+data Explanation v = Hole Tr.TraceRef | Rule Tr.TraceRef (Tr.ExplanationF v (Explanation v))
 
-reference :: forall v. TraceTerm v -> Tr.TraceRef
+reference :: forall v. Explanation v -> Tr.TraceRef
 reference (Hole ref) = ref
 reference (Rule ref _) = ref
 
-traceToTerm :: forall v. Tr.TraceRef -> Tr.Trace v Tr.TraceRef -> TraceTerm v
-traceToTerm ref tr = Rule ref (Hole <$> tr)
+--construct one rule, leaving a hole at each premise
+atomicExplanation :: forall v. Tr.TraceRef -> Tr.ExplanationF v Tr.TraceRef -> Explanation v
+atomicExplanation ref tr = Rule ref (Hole <$> tr)
 
 --depth-first in field order, ie Mul (Add (Hole a) (Hole b)) (Hole c) yields [a,b,c]
-holes :: forall v. TraceTerm v -> List Tr.TraceRef
+holes :: forall v. Explanation v -> List Tr.TraceRef
 holes (Hole ref) = singleton ref
 holes (Rule _ tr) = foldMap holes tr

@@ -1,4 +1,4 @@
-module Trace where
+module Explanation.Rule where
 
 import Prelude
 
@@ -20,7 +20,7 @@ data TraceRef = ValueRef Position | StmtRef Vertex
 derive instance Eq TraceRef
 derive instance Ord TraceRef
 
-data Trace v a
+data ExplanationF v a
    = ExprTrace (ExprTrace a)
    | AppTrace (AppTrace a)
    | QualifierTrace (QualifierTrace v a)
@@ -117,7 +117,7 @@ derive instance Functor ExprTrace
 derive instance Functor AppTrace
 derive instance Functor (QualifierTrace v)
 derive instance Functor StmtTrace
-derive instance Functor (Trace v)
+derive instance Functor (ExplanationF v)
 
 derive instance Foldable ExprTrace
 derive instance Foldable ImplicitValueTrace
@@ -127,7 +127,7 @@ derive instance Foldable AppTrace
 derive instance Foldable (QualifierTrace v)
 derive instance Foldable StmtTrace
 
-derive instance Foldable (Trace v)
+derive instance Foldable (ExplanationF v)
 
 derive instance Traversable ExprTrace
 derive instance Traversable ImplicitValueTrace
@@ -136,7 +136,7 @@ derive instance Traversable ElseBranch
 derive instance Traversable AppTrace
 derive instance Traversable (QualifierTrace v)
 derive instance Traversable StmtTrace
-derive instance Traversable (Trace v)
+derive instance Traversable (ExplanationF v)
 
 premises :: forall f a. Foldable f => f a -> List a
 premises = foldMap singleton

@@ -11,10 +11,10 @@ import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.Traversable (traverse)
-import DepGraph (DepGraph, Restructuring(..), restructuringAtPath, traceAt)
+import DepGraph (DepGraph, Restructuring(..), restructuringAtPath, explanationAt)
 import Path (Position, Vertex)
-import Trace as Tr
-import Trace.Term (TraceTerm(..), reference, traceToTerm)
+import Explanation.Rule as R
+import Explanation (Explanation(..), holes, reference)
 import Util ((×))
 import Util.Map (get)
 
@@ -37,7 +37,7 @@ computeContainsVisible :: forall f s. DepGraph f s -> Set Vertex -> Map Vertex B
 computeContainsVisible g visible =
     execState (tailRecM visitNext (Set.toUnfoldable vertices :: List Vertex)) Map.empty
     where
-    vertices = Set.union (Map.keys g.vals) (Map.keys g.traces)
+    vertices = Set.union (Map.keys g.vals) (Map.keys g.explanations)
 
     visitNext :: List Vertex -> State (Map Vertex Boolean) (Step (List Vertex) Unit)
     visitNext Nil = pure (Done unit)
@@ -54,23 +54,23 @@ computeContainsVisible g visible =
                 result <-
                     --check that a is a value, ie statements do not count as visible (not yet supported)
                     if Set.member a visible && Map.member a g.vals then pure true --this vertex is visible, base case
-                    else case Map.lookup a g.traces of
-                        Just trace -> or <$> traverse visitRef (Tr.premises trace)
+                    else case Map.lookup a g.explanations of
+                        Just expl -> or <$> traverse visitRef (holes expl)
                         Nothing -> pure false --no premises, base case
                 modify_ (Map.insert a result)
                 pure result
 
-    visitRef :: Tr.TraceRef -> State (Map Vertex Boolean) Boolean
+    visitRef :: R.TraceRef -> State (Map Vertex Boolean) Boolean
     visitRef = case _ of
-        Tr.ValueRef (a × Nil) -> visitVertex a
-        Tr.ValueRef _ -> pure false --a value reference with a non-empty path, false under current representation
-        Tr.StmtRef a -> visitVertex a
+        R.ValueRef (a × Nil) -> visitVertex a
+        R.ValueRef _ -> pure false --a value reference with a non-empty path, false under current representation
+        R.StmtRef a -> visitVertex a
 
-containsVisible :: ExplanationState -> Tr.TraceRef -> Boolean
+containsVisible :: ExplanationState -> R.TraceRef -> Boolean
 containsVisible state = case _ of
-    Tr.ValueRef (a × Nil) -> fromMaybe false (Map.lookup a state.containsVisible)
-    Tr.ValueRef _ -> false
-    Tr.StmtRef a -> fromMaybe false (Map.lookup a state.containsVisible)
+    R.ValueRef (a × Nil) -> fromMaybe false (Map.lookup a state.containsVisible)
+    R.ValueRef _ -> false
+    R.StmtRef a -> fromMaybe false (Map.lookup a state.containsVisible)
 
 --follow reuses until the caller's stopping condition, NoReuse or Tupling
 resolveReusesUntil
@@ -88,22 +88,22 @@ resolveReusesUntil g stop position@(a × path)
             NoReuse _ -> position
             Tupling _ _ -> position
 
-isProducerBoundary :: forall v a. Tr.Trace v a -> Boolean
+isProducerBoundary :: forall v. Explanation v -> Boolean
 isProducerBoundary = case _ of
-    Tr.ExprTrace (Tr.App _) -> true
-    Tr.ExprTrace (Tr.ListComp _ _ _) -> true
-    Tr.ExprTrace (Tr.DictComp _ _ _ _) -> true
-    Tr.ExprTrace (Tr.CondTrue _ _ _) -> true
-    Tr.ExprTrace (Tr.CondFalse _ _ _) -> true
-    Tr.AppTrace _ -> true
+    Rule _ (R.ExprTrace (R.App _)) -> true
+    Rule _ (R.ExprTrace (R.ListComp _ _ _)) -> true
+    Rule _ (R.ExprTrace (R.DictComp _ _ _ _)) -> true
+    Rule _ (R.ExprTrace (R.CondTrue _ _ _)) -> true
+    Rule _ (R.ExprTrace (R.CondFalse _ _ _)) -> true
+    Rule _ (R.AppTrace _) -> true
     _ -> false
 
 --initial inspection preserves lookup operations as well as producer boundaries
 isExplanationRoot :: forall f s. DepGraph f s -> Position -> Boolean
-isExplanationRoot g (a × Nil) = case Map.lookup a g.traces of
-    Just (Tr.ExprTrace (Tr.Subscript _ _)) -> true
-    Just (Tr.ExprTrace (Tr.Attribute _ _)) -> true
-    Just trace -> isProducerBoundary trace
+isExplanationRoot g (a × Nil) = case Map.lookup a g.explanations of
+    Just (Rule _ (R.ExprTrace (R.Subscript _ _))) -> true
+    Just (Rule _ (R.ExprTrace (R.Attribute _ _))) -> true
+    Just expl -> isProducerBoundary expl
     Nothing -> false
 isExplanationRoot _ _ = false
 
@@ -122,7 +122,7 @@ isPremiseBoundary
    -> Position
    -> Boolean
 isPremiseBoundary g visible (a × Nil) =
-    Set.member a visible || maybe false isProducerBoundary (Map.lookup a g.traces)
+    Set.member a visible || maybe false isProducerBoundary (Map.lookup a g.explanations)
 isPremiseBoundary _ _ _ = false
 
 isVisibleRoot :: Set Vertex -> Position -> Boolean
@@ -140,31 +140,31 @@ contractHidden
    :: forall f s
     . DepGraph f s
    -> ExplanationState
-   -> TraceTerm (f Unit)
-   -> TraceTerm (f Unit)
+   -> Explanation (f Unit)
+   -> Explanation (f Unit)
 contractHidden g state = assemble
     where
-    assemble (Hole ref) = case traceAt g ref of
-        Just tr -> assemble (traceToTerm ref tr)
+    assemble (Hole ref) = case explanationAt g ref of
+        Just expl -> assemble expl
         Nothing -> Hole ref
-    assemble (Rule ref tr) = Rule ref (premise <$> tr)
+    assemble (Rule ref rule) = Rule ref (premise <$> rule)
 
-    premise term =
+    premise expl =
         let 
-            original = reference term
+            original = reference expl
             resolved = case original of
-                Tr.ValueRef position ->
-                    Tr.ValueRef (resolveReusesUntil g (isPremiseBoundary g state.visible) position)
-                Tr.StmtRef _ -> original
+                R.ValueRef position ->
+                    R.ValueRef (resolveReusesUntil g (isPremiseBoundary g state.visible) position)
+                R.StmtRef _ -> original
 
             visible = case resolved of
-                Tr.ValueRef position -> isVisibleRoot state.visible position
-                Tr.StmtRef _ -> false
+                R.ValueRef position -> isVisibleRoot state.visible position
+                R.StmtRef _ -> false
         in
             if visible then Hole resolved
-            else assemble term
+            else assemble expl
 
-explainAt :: forall f s. DepGraph f s -> ExplanationState -> Position -> TraceTerm (f Unit)
+explainAt :: forall f s. DepGraph f s -> ExplanationState -> Position -> Explanation (f Unit)
 explainAt g state selected =
     let root = resolveReusesUntil g (isExplanationRoot g) selected
-    in contractHidden g state (Hole (Tr.ValueRef root))
+    in contractHidden g state (Hole (R.ValueRef root))

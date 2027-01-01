@@ -26,29 +26,29 @@ import Pretty.Doc (config, spaces)
 import Pretty.Trace.Doc (Doc(..), text)
 import Pretty.Trace.Doc as Doc
 import Pretty.Trace.Tree (positionChildren, valueAt, valueSummary)
-import Trace as Tr
+import Explanation.Rule as R
 import Trace.Explain (ExplanationState, containsVisible, contractHidden, isVisibleRoot)
-import Trace.Term (TraceTerm(..), reference)
+import Explanation (Explanation(..), reference)
 import Util ((×))
 import Util.Pair (Pair(..))
 import Val (Val(..))
 import Val as V
 
-renderCollapsed :: forall v. ExplanationState -> TraceTerm v -> String
+renderCollapsed :: forall v. ExplanationState -> Explanation v -> String
 renderCollapsed state = Doc.render config.lineWidth (const "·") <<< explanationDoc false (\_ -> text) (\_ -> text "·") state
 
 resultSummary :: forall s. DepGraph Val s -> Position -> Maybe String
 resultSummary g (a × path) = valueSummary <<< flip valueAt path <$> Map.lookup a g.vals
 
-renderExplanationTree :: forall s. DepGraph Val s -> ExplanationState -> Position -> TraceTerm (Val Unit) -> String
-renderExplanationTree g state selected term =
+renderExplanationTree :: forall s. DepGraph Val s -> ExplanationState -> Position -> Explanation (Val Unit) -> String
+renderExplanationTree g state selected expl =
     joinWith "\n" (Array.fromFoldable (List.reverse lines))
     where
     columns = config.lineWidth
 
     lines =
         let
-            root × children = renderNode term
+            root × children = renderNode expl
             line = withResult (root columns) (resultSummary g selected)
         in
             render (positionChildren "" children) (line : Nil)
@@ -58,7 +58,7 @@ renderExplanationTree g state selected term =
         (position × { target: p@(a × _), marker }) : rest ->
             let
                 branch = position.linePrefix <> marker
-                expression × holes = renderNode (contractHidden g state (Hole (Tr.ValueRef p)))
+                expression × holes = renderNode (contractHidden g state (Hole (R.ValueRef p)))
                 result = resultSummary g p
                 name = label a
                 inlineLabel = maybe "" (_ <> "  ") name
@@ -79,9 +79,9 @@ renderExplanationTree g state selected term =
                 render (positionChildren position.childPrefix holes <> rest) (line : output)
 
     -- Assign labels and collect their child rows from the same premise occurrences.
-    renderNode node =
+    renderNode expl =
         let
-            doc = explanationDoc true (bindingText g) renderHole state node
+            doc = explanationDoc true (bindingText g) renderHole state expl
             { accum: { children, next }, value } = mapAccumL addChild { children: Nil, next: 1 } doc
             numbered = next > 2
             rows = List.reverse children <#> \child -> if numbered then child else child { marker = "" }
@@ -102,8 +102,8 @@ renderExplanationTree g state selected term =
         Just result -> expression <> (if isMultiline expression then "\n" else " ") <> "⇓ " <> result
         Nothing -> expression
 
-    renderHole (Tr.ValueRef p@(a × _))
-        | isVisibleRoot state.visible p && Map.member a g.traces = Premise p
+    renderHole (R.ValueRef p@(a × _))
+        | isVisibleRoot state.visible p && Map.member a g.explanations = Premise p
     renderHole ref = bindingText g ref "·"
 
     label a = case Map.lookup a g.docs >>= flip Map.lookup g.vals of
@@ -117,8 +117,8 @@ subscript = CodeUnits.fromCharArray <<< map digit <<< CodeUnits.toCharArray <<< 
     digit ch = fromMaybe ch (toEnum (fromEnum '₀' + fromEnum ch - fromEnum '0'))
 
 -- Annotate recorded reads, not names looked up in a final environment
-bindingText :: forall s hole. DepGraph Val s -> Tr.TraceRef -> String -> Doc hole
-bindingText g (Tr.ValueRef (a × Nil)) name = text case Map.lookup a g.vals of
+bindingText :: forall s hole. DepGraph Val s -> R.TraceRef -> String -> Doc hole
+bindingText g (R.ValueRef (a × Nil)) name = text case Map.lookup a g.vals of
         Just value@(Val _ base) -> case base of
             V.Fun _ -> name
             V.Module _ -> name
@@ -127,92 +127,92 @@ bindingText g (Tr.ValueRef (a × Nil)) name = text case Map.lookup a g.vals of
         Nothing -> name
 bindingText _ _ name = text name
 
-explanationDoc :: forall v hole. Boolean -> (Tr.TraceRef -> String -> Doc hole) -> (Tr.TraceRef -> Doc hole) -> ExplanationState -> TraceTerm v -> Doc hole
+explanationDoc :: forall v hole. Boolean -> (R.TraceRef -> String -> Doc hole) -> (R.TraceRef -> Doc hole) -> ExplanationState -> Explanation v -> Doc hole
 explanationDoc multiline binding renderHole state = case _ of
     Hole ref -> renderHole ref
-    Rule ref trace -> ruleText ref 0 trace
+    Rule ref rule -> ruleText ref 0 rule
     where
-    render :: Int -> TraceTerm v -> Doc hole
+    render :: Int -> Explanation v -> Doc hole
     render _ (Hole ref) = renderHole ref
-    render context (Rule ref trace) = ruleText ref context trace
+    render context (Rule ref rule) = ruleText ref context rule
 
     ruleText ref context = case _ of
-        Tr.ExprTrace expression -> expressionText ref context expression
-        Tr.AppTrace application -> applicationText context application
-        Tr.StmtTrace statement -> statementText statement
-        Tr.QualifierTrace qualifier -> qualifierText qualifier
-        Tr.ImplicitValueTrace implicitValue -> case implicitValue of
-            Tr.DefinitionClosure name -> text name
-            Tr.ClassValue name -> text (dottedName name)
-            Tr.TypeAliasValue name -> text name
-            Tr.PredefinedMember name member -> text (dottedName name <> "." <> member)
-            Tr.ModuleValue name -> text (dottedName name)
-            Tr.UnboundMember name member -> text (dottedName name <> "." <> member)
-            Tr.MatrixIndex i _ -> text (show i)
-            Tr.ExplodedSequence term -> text "explode(" <> render 0 term <> text ")"
-            Tr.ReturnAlias term -> render context term
+        R.ExprTrace expression -> expressionText ref context expression
+        R.AppTrace application -> applicationText context application
+        R.StmtTrace statement -> statementText statement
+        R.QualifierTrace qualifier -> qualifierText qualifier
+        R.ImplicitValueTrace implicitValue -> case implicitValue of
+            R.DefinitionClosure name -> text name
+            R.ClassValue name -> text (dottedName name)
+            R.TypeAliasValue name -> text name
+            R.PredefinedMember name member -> text (dottedName name <> "." <> member)
+            R.ModuleValue name -> text (dottedName name)
+            R.UnboundMember name member -> text (dottedName name <> "." <> member)
+            R.MatrixIndex i _ -> text (show i)
+            R.ExplodedSequence expl -> text "explode(" <> render 0 expl <> text ")"
+            R.ReturnAlias expl -> render context expl
 
     expressionText ref context = case _ of
-        Tr.Variable name -> binding ref name
-        Tr.Literal literal -> text (prettyP literal)
-        Tr.ImLiteral coefficient -> text (prettyP (E.Imaginary coefficient))
-        Tr.Type ty -> text (prettyP ty)
-        Tr.ModMember name member -> binding ref (dottedName name <> "." <> member)
-        Tr.Binary op left right -> binary context (Binary op) (symbol op) left right
-        Tr.Unary op argument ->
+        R.Variable name -> binding ref name
+        R.Literal literal -> text (prettyP literal)
+        R.ImLiteral coefficient -> text (prettyP (E.Imaginary coefficient))
+        R.Type ty -> text (prettyP ty)
+        R.ModMember name member -> binding ref (dottedName name <> "." <> member)
+        R.Binary op left right -> binary context (Binary op) (symbol op) left right
+        R.Unary op argument ->
             let priority = precedence (Unary op)
             in parenthesise (context > priority)
                 (text (unopSymbol op <> (if op == E.Not then " " else "")) <> render priority argument)
-        Tr.AndShort left skipped -> shortCircuit context AndOp "and" left skipped
-        Tr.AndFull left right -> binary context AndOp "and" left right
-        Tr.OrShort left skipped -> shortCircuit context OrOp "or" left skipped
-        Tr.OrFull left right -> binary context OrOp "or" left right
-        Tr.CondTrue condition chosen skipped ->
+        R.AndShort left skipped -> shortCircuit context AndOp "and" left skipped
+        R.AndFull left right -> binary context AndOp "and" left right
+        R.OrShort left skipped -> shortCircuit context OrOp "or" left skipped
+        R.OrFull left right -> binary context OrOp "or" left right
+        R.CondTrue condition chosen skipped ->
             parenthesise (context > 5)
                 (render 6 chosen <> text " if " <> render 6 condition <> text " else " <> source skipped)
-        Tr.CondFalse condition skipped chosen ->
+        R.CondFalse condition skipped chosen ->
             parenthesise (context > 5)
                 (source skipped <> text " if " <> render 6 condition <> text " else " <> render 5 chosen)
-        Tr.ListLiteral elements -> collection "[" "]" (render 0 <$> elements)
-        Tr.TupleLiteral elements -> case render 0 <$> elements of
+        R.ListLiteral elements -> collection "[" "]" (render 0 <$> elements)
+        R.TupleLiteral elements -> case render 0 <$> elements of
             element : Nil -> collection "(" ")" [ element <> text "," ]
             items -> collection "(" ")" items
-        Tr.DictLiteral entries ->
+        R.DictLiteral entries ->
             collection "{" "}" (entries <#> \(Pair key value) -> render 0 key <> text ": " <> render 0 value)
-        Tr.Lambda definition -> parenthesise (context > 5) (text ("lambda " <> prettyP definition))
-        Tr.App application -> applicationText context application
-        Tr.Matrix _ rows ->
+        R.Lambda definition -> parenthesise (context > 5) (text ("lambda " <> prettyP definition))
+        R.App application -> applicationText context application
+        R.Matrix _ rows ->
             let cells = map (map iteration) rows
             in if multiline then Matrix cells else text "[| " <> comma (Array.concat cells) <> text " |]"
-        Tr.Subscript container index -> render 110 container <> text "[" <> indexText index <> text "]"
-        Tr.ObjectConstructor name arguments -> text (dottedName name) <> collection "(" ")" (render 0 <$> arguments)
-        Tr.Attribute name receiver -> render 110 receiver <> text ("." <> name)
-        Tr.DocExpr body -> render context body
+        R.Subscript container index -> render 110 container <> text "[" <> indexText index <> text "]"
+        R.ObjectConstructor name arguments -> text (dottedName name) <> collection "(" ")" (render 0 <$> arguments)
+        R.Attribute name receiver -> render 110 receiver <> text ("." <> name)
+        R.DocExpr body -> render context body
         -- Keep the source once; expose qualifier execution only when it
         -- contains visible values, suppressing its hidden iteration branches.
-        Tr.ListComp body qualifiers execution ->
+        R.ListComp body qualifiers execution ->
             parenthesise (context > 5)
                 (text (prettyP (E.ListComp body qualifiers)) <> executionText execution)
-        Tr.DictComp key value qualifiers execution ->
+        R.DictComp key value qualifiers execution ->
             parenthesise (context > 5)
                 (text (prettyP (E.DictComp key value qualifiers)) <> executionText execution)
 
-    executionText term = executionRegion " " (text " " <> _) term
+    executionText expl = executionRegion " " (text " " <> _) expl
 
     applicationText context = case _ of
-        Tr.Closure function arguments body ->
+        R.Closure function arguments body ->
             parenthesise (context > 10)
                 ( call function arguments <>
                       executionRegion " " calleeBody body
                 )
         -- Fluid desugars infix |quot| into this primitive application.
-        Tr.Primitive "quot" _ (left : right : Nil) ->
+        R.Primitive "quot" _ (left : right : Nil) ->
             binary context (Binary E.FloorDiv) "quot" left right
-        Tr.Primitive _ function arguments ->
+        R.Primitive _ function arguments ->
             parenthesise (context > 10) (call function arguments)
-        Tr.Partial function arguments ->
+        R.Partial function arguments ->
             parenthesise (context > 10) (call function arguments)
-        Tr.Constructor name _ arguments ->
+        R.Constructor name _ arguments ->
             parenthesise (context > 10) (text (dottedName name <> " ") <> argumentsText arguments)
 
     call function arguments = render 110 function <> text " " <> argumentsText arguments
@@ -228,18 +228,18 @@ explanationDoc multiline binding renderHole state = case _ of
         | multiline = Delimited open close (Array.fromFoldable elements)
         | otherwise = text open <> comma elements <> text close
 
-    iteration term = executionRegion "" identity term
+    iteration expl = executionRegion "" identity expl
 
-    executionRegion spacing layout term =
+    executionRegion spacing layout expl =
         let
-            ref = reference term
+            ref = reference expl
         in
             text spacing <>
-                if containsVisible state ref then text "▽" <> layout (render 0 term)
+                if containsVisible state ref then text "▽" <> layout (render 0 expl)
                 else text "▷"
 
-    indexText (Rule _ (Tr.ExprTrace (Tr.TupleLiteral indices))) = comma (render 0 <$> indices)
-    indexText term = render 0 term
+    indexText (Rule _ (R.ExprTrace (R.TupleLiteral indices))) = comma (render 0 <$> indices)
+    indexText expl = render 0 expl
 
     binary context op operator left right =
         let
@@ -260,31 +260,31 @@ explanationDoc multiline binding renderHole state = case _ of
             (render (precedence op + 1) left <> text (" " <> operator <> " ") <> source skipped)
 
     statementText = case _ of
-        Tr.Return value -> text "return " <> render 0 value
-        Tr.Conditional branches otherwise -> intercalate statementSeparator
+        R.Return value -> text "return " <> render 0 value
+        R.Conditional branches otherwise -> intercalate statementSeparator
             (mapWithIndex conditionalBranch branches <> maybe Nil (pure <<< elseBranch) otherwise)
-        Tr.MatchTaken value pattern branch ->
+        R.MatchTaken value pattern branch ->
             text "match " <> render 0 value <> text (" as " <> prettyP pattern <> ":") <> branchBody branch
-        Tr.MatchFailed value -> text "match " <> render 0 value <> text ": <no match>"
-        Tr.Declare name -> text ("declare " <> name)
-        Tr.Assign pattern value -> text (prettyP pattern <> " = ") <> render 0 value
-        Tr.DefRegion definitions -> text "def " <> comma (Dict.toArrayWithKey (\name _ -> text name) definitions)
-        Tr.Pass -> text "pass"
-        Tr.ExprStmt value -> render 0 value
-        Tr.AssertPassed condition -> text "assert " <> render 0 condition
-        Tr.Dataclass name -> text ("dataclass " <> dottedName name)
-        Tr.TypeAlias name _ ty -> text ("type " <> name <> " = " <> prettyP ty)
-        Tr.SeqFull first second -> render 0 first <> statementSeparator <> render 0 second
-        Tr.SeqReturned first _ -> render 0 first
+        R.MatchFailed value -> text "match " <> render 0 value <> text ": <no match>"
+        R.Declare name -> text ("declare " <> name)
+        R.Assign pattern value -> text (prettyP pattern <> " = ") <> render 0 value
+        R.DefRegion definitions -> text "def " <> comma (Dict.toArrayWithKey (\name _ -> text name) definitions)
+        R.Pass -> text "pass"
+        R.ExprStmt value -> render 0 value
+        R.AssertPassed condition -> text "assert " <> render 0 condition
+        R.Dataclass name -> text ("dataclass " <> dottedName name)
+        R.TypeAlias name _ ty -> text ("type " <> name <> " = " <> prettyP ty)
+        R.SeqFull first second -> render 0 first <> statementSeparator <> render 0 second
+        R.SeqReturned first _ -> render 0 first
 
     conditionalBranch i branch = text (if i == 0 then "if " else "elif ") <> case branch of
-        Tr.Taken condition body -> render 0 condition <> text ":" <> branchBody body
-        Tr.NotTaken condition _ -> render 0 condition <> text ": " <> untaken
-        Tr.NotReached condition _ -> text (prettyP condition <> " [not evaluated]: ") <> untaken
+        R.Taken condition body -> render 0 condition <> text ":" <> branchBody body
+        R.NotTaken condition _ -> render 0 condition <> text ": " <> untaken
+        R.NotReached condition _ -> text (prettyP condition <> " [not evaluated]: ") <> untaken
 
     elseBranch = case _ of
-        Tr.ElseTaken body -> text "else:" <> branchBody body
-        Tr.ElseNotTaken _ -> text "else: " <> untaken
+        R.ElseTaken body -> text "else:" <> branchBody body
+        R.ElseNotTaken _ -> text "else: " <> untaken
 
     -- Untaken body source remains in the trace for future manual inspection.
     untaken = text "… [not taken]"
@@ -296,14 +296,14 @@ explanationDoc multiline binding renderHole state = case _ of
         in if multiline then Body rendered else text " " <> rendered
 
     qualifierText = case _ of
-        Tr.GeneratorTrace value branches ->
+        R.GeneratorTrace value branches ->
             text "generator " <> render 0 value <> text " [" <>
                 comma (maybe (text "<pattern failed>") iteration <$> branches) <> text "]"
-        Tr.GuardPassed condition rest -> text "guard " <> render 0 condition <> text "; " <> render 0 rest
-        Tr.GuardFailed condition -> text "guard " <> render 0 condition <> text " <failed>"
-        Tr.DeclTrace value rest -> text "bind " <> render 0 value <> text "; " <> render 0 rest
-        Tr.ListYield { body } -> render 0 body
-        Tr.DictYield { body: Pair key value } -> render 0 key <> text ": " <> render 0 value
+        R.GuardPassed condition rest -> text "guard " <> render 0 condition <> text "; " <> render 0 rest
+        R.GuardFailed condition -> text "guard " <> render 0 condition <> text " <failed>"
+        R.DeclTrace value rest -> text "bind " <> render 0 value <> text "; " <> render 0 rest
+        R.ListYield { body } -> render 0 body
+        R.DictYield { body: Pair key value } -> render 0 key <> text ": " <> render 0 value
 
 -- Higher numbers bind more tightly. Calls with execution markers bind loosely
 -- so an application used inside an arithmetic expression is parenthesised.
