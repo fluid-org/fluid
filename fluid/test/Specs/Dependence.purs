@@ -13,9 +13,9 @@ dep_cases =
           [ Explain Output
                """
                sq · ▷ ⇓ 9
-               └─ argument  3 ⇓ 3
+               └─ @doc("argument") 3 ⇓ 3
                """
-          , Explain (Input "argument") "3 ⇓ 3"
+          , Explain (Input "argument") "@doc(\"argument\") 3 ⇓ 3"
           , Bwd Output (\_ -> select) "⸨3⸩\n⸨9⸩"
           ]
      }
@@ -24,9 +24,9 @@ dep_cases =
           [ Explain Output
                """
                sq 3 ▽ return · ⇓ 9
-               └─ product  z × z ⇓ 9
+               └─ @doc("product") z * z ⇓ 9
                """
-          , Explain (Input "product") "z × z ⇓ 9"
+          , Explain (Input "product") "@doc(\"product\") z * z ⇓ 9"
           ]
      }
    , { file: "dependence/explanation/sq_sum.fld"
@@ -39,9 +39,9 @@ dep_cases =
           [ Explain Output
                """
                sq · ▷ ⇓ 9
-               └─ sum  a + b ⇓ 3
+               └─ @doc("sum") a + b ⇓ 3
                """
-          , Explain (Input "sum") "a + b ⇓ 3"
+          , Explain (Input "sum") "@doc(\"sum\") a + b ⇓ 3"
           ]
      }
    , { file: "dependence/explanation/sq_sum_body.fld"
@@ -49,9 +49,9 @@ dep_cases =
           [ Explain Output
                """
                sq (a + b) ▽ return · ⇓ 9
-               └─ square  z × z ⇓ 9
+               └─ @doc("square") z * z ⇓ 9
                """
-          , Explain (Input "square") "z × z ⇓ 9"
+          , Explain (Input "square") "@doc(\"square\") z * z ⇓ 9"
           ]
      }
    , { file: "dependence/explanation/relu.fld"
@@ -66,7 +66,7 @@ dep_cases =
      }
    , { file: "dependence/explanation/relu_condition.fld"
      , queries:
-          [ Explain (Input "negative") "x < 0 ⇓ True"
+          [ Explain (Input "negative") "@doc(\"negative\") x < 0 ⇓ True"
           , Explain Output
                """
                relu (a - b) ▽
@@ -74,7 +74,7 @@ dep_cases =
                    return 0
                  else: … [not taken]
                ⇓ 0
-               └─ negative  x < 0 ⇓ True
+               └─ @doc("negative") x < 0 ⇓ True
                """
           ]
      }
@@ -87,7 +87,7 @@ dep_cases =
                  else:
                    return x
                ⇓ 1
-               └─ negative  x < 0 ⇓ False
+               └─ @doc("negative") x < 0 ⇓ False
                """
           ]
      }
@@ -102,8 +102,8 @@ dep_cases =
                  elif @doc("unreached") x < 20 [not evaluated]: … [not taken]
                  else: … [not taken]
                ⇓ 1
-               ├─ ₁ first  x < 0 ⇓ False
-               └─ ₂ second  x < 10 ⇓ True
+               ├─ ₁ @doc("first") x < 0 ⇓ False
+               └─ ₂ @doc("second") x < 10 ⇓ True
                """
           ]
      }
@@ -115,7 +115,7 @@ dep_cases =
                  if ·: … [not taken]
                  return x
                ⇓ 1
-               └─ negative  x < 0 ⇓ False
+               └─ @doc("negative") x < 0 ⇓ False
                """
           ]
      }
@@ -126,7 +126,7 @@ dep_cases =
      }
    , { file: "dependence/explanation/operator_grouping.fld"
      , queries:
-          [ Explain Output "((1 + 2) × 3, 10 - (3 - 1), 2 ** 3 ** 2, (-2) ** 2) ⇓ (9, 8, 512, …) (4 items)"
+          [ Explain Output "((1 + 2) * 3, 10 - (3 - 1), 2 ** 3 ** 2, (-2) ** 2) ⇓ (9, 8, 512, …) (4 items)"
           ]
      }
    , { file: "dependence/explanation/documented_yields.fld"
@@ -134,9 +134,9 @@ dep_cases =
           [ Explain Output
                """
                [@doc("square") x * x for x in range(0, 3)] ▽ generator builtins.range(0, 3) [▽·₁, ▽·₂, ▽·₃] ⇓ [0, 1, 4]
-               ├─ ₁ square  x × x ⇓ 0
-               ├─ ₂ square  x × x ⇓ 1
-               └─ ₃ square  x × x ⇓ 4
+               ├─ ₁ @doc("square") x * x ⇓ 0
+               ├─ ₂ @doc("square") x * x ⇓ 1
+               └─ ₃ @doc("square") x * x ⇓ 4
                """
           ]
      }
@@ -148,12 +148,12 @@ dep_cases =
                  y = ·
                  return y + 1
                ⇓ 9
-               └─ intermediate
+               └─ @doc("intermediate")
                   inner x ▽
                     z = x + 1
                     return ·
                   ⇓ 8
-                  └─ product  z × 2 ⇓ 8
+                  └─ @doc("product") z * 2 ⇓ 8
                """
           ]
      }
@@ -485,7 +485,10 @@ dep_cases =
    , { file: "dependence/convolution/intermediate.fld"
      , queries:
           [ Explain (Intermediate 4)
-               "[| ▷, ▷, ▷, ▷, ▷, ▷, ▷, ▷, ▷ |] ⇓ <matrix 3x3>"
+               """
+               @doc(Paragraph(["average these to compute element (", 1, ", ", 1, ")"]))
+               [| ▷, ▷, ▷, ▷, ▷, ▷, ▷, ▷, ▷ |] ⇓ <matrix 3x3>
+               """
           , Bwd (Intermediate 4) (\_ -> matrixElement 1 1 select)
                """
                ⟪-2, -1, 0,

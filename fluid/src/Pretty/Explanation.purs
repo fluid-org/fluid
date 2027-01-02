@@ -46,7 +46,7 @@ renderExplanationTree g explanations selected =
     lines =
         let
             root × children = renderNode (get selected explanations)
-            line = withResult (root columns) (resultSummary g selected)
+            line = renderRow "" "" "" selected root
         in
             render (positionChildren "" children) (line : Nil)
 
@@ -54,26 +54,25 @@ renderExplanationTree g explanations selected =
         Nil -> output
         (position × { target: a, marker }) : rest ->
             let
-                branch = position.linePrefix <> marker
                 expression × childRows = renderNode (get a explanations)
-                result = resultSummary g a
-                name = label a
-                inlineLabel = maybe "" (_ <> "  ") name
-                inline = expression (columns - String.length (branch <> inlineLabel))
-                line = case name of
-                    Just docLabel | isMultiline inline ->
-                        let
-                            body = expression (columns - String.length position.childPrefix)
-                        in
-                            branch <> docLabel <> "\n" <> position.childPrefix <>
-                                indentLines position.childPrefix (withResult body result)
-                    _ ->
-                        let
-                            continuation = position.childPrefix <> spaces (String.length marker)
-                        in
-                            branch <> inlineLabel <> indentLines continuation (withResult inline result)
+                line = renderRow position.linePrefix position.childPrefix marker a expression
             in
                 render (positionChildren position.childPrefix childRows <> rest) (line : output)
+
+    renderRow linePrefix childPrefix marker a expression =
+        let
+            branch = linePrefix <> marker
+            continuation = childPrefix <> spaces (String.length marker)
+            result = resultSummary g a
+            doc = documentation a
+            inlineLabel = maybe "" (_ <> " ") doc
+            inline = expression (columns - String.length (branch <> inlineLabel))
+        in case doc of
+            Just docLabel | isMultiline docLabel || isMultiline inline ->
+                let body = expression (columns - String.length childPrefix)
+                in branch <> indentLines continuation docLabel <> "\n" <> childPrefix <>
+                    indentLines childPrefix (withResult body result)
+            _ -> branch <> inlineLabel <> indentLines continuation (withResult inline result)
 
     -- Assign labels and collect their child rows from the same premise occurrences.
     renderNode expl =
@@ -99,10 +98,10 @@ renderExplanationTree g explanations selected =
         Just result -> expression <> (if isMultiline expression then "\n" else " ") <> "⇓ " <> result
         Nothing -> expression
 
-    label a = case Map.lookup a g.docs >>= flip Map.lookup g.vals of
-        Just (Val _ (V.Lit (Str name))) ->
-            Just (replaceAll (Pattern "\n") (Replacement "\\n") (replaceAll (Pattern "\r") (Replacement "\\r") name))
-        _ -> Nothing
+    documentation a = do
+        docVertex <- Map.lookup a g.docs
+        doc <- Map.lookup docVertex g.vals
+        pure ("@doc(" <> prettyP doc <> ")")
 
 subscript :: Int -> String
 subscript = CodeUnits.fromCharArray <<< map digit <<< CodeUnits.toCharArray <<< show
@@ -148,7 +147,7 @@ explanationDoc binding = render 0
         R.ImLiteral coefficient -> text (prettyP (E.Imaginary coefficient))
         R.Type ty -> text (prettyP ty)
         R.ModMember name member -> binding ref (dottedName name <> "." <> member)
-        R.Binary op left right -> binary context (Binary op) (symbol op) left right
+        R.Binary op left right -> binary context (Binary op) (binopSymbol op) left right
         R.Unary op argument ->
             let priority = precedence (Unary op)
             in parenthesise (context > priority)
@@ -251,7 +250,7 @@ explanationDoc binding = render 0
         R.MatchFailed value -> text "match " <> render 0 value <> text ": <no match>"
         R.Declare name -> text ("declare " <> name)
         R.Assign pattern value -> text (prettyP pattern <> " = ") <> render 0 value
-        R.DefRegion definitions -> text "def " <> comma (Dict.toArrayWithKey (\name _ -> text name) definitions)
+        R.DefRegion definitions -> intercalate statementSeparator (Dict.toArrayWithKey (\name _ -> text ("def " <> name)) definitions)
         R.Pass -> text "pass"
         R.ExprStmt value -> render 0 value
         R.AssertPassed condition -> text "assert " <> render 0 condition
@@ -296,10 +295,6 @@ isMultiline = contains (Pattern "\n")
 
 indentLines :: String -> String -> String
 indentLines prefix = replaceAll (Pattern "\n") (Replacement ("\n" <> prefix))
-
-symbol :: E.Binop -> String
-symbol E.Mul = "×"
-symbol op = binopSymbol op
 
 parenthesise :: forall hole. Boolean -> Doc hole -> Doc hole
 parenthesise true body = Grouping body
