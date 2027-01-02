@@ -1,10 +1,10 @@
-module Pretty.Trace.Collapsed (renderExplanationTree) where
+module Pretty.Explanation (renderExplanationTree) where
 
 import Prelude
 import Bind (dottedName)
 import Data.Array as Array
 import Data.Enum (fromEnum, toEnum)
-import Data.Foldable (class Foldable, intercalate)
+import Data.Foldable (class Foldable, foldr, intercalate)
 import Data.FunctorWithIndex (mapWithIndex)
 import Data.List (List(..), (:))
 import Data.List as List
@@ -23,15 +23,15 @@ import Parsing.Expr (Assoc(..))
 import Path (Vertex)
 import Pretty (prettyP)
 import Pretty.Doc (config, spaces)
-import Pretty.Trace.Doc (Doc(..), text)
-import Pretty.Trace.Doc as Doc
-import Pretty.Trace.Tree (positionChildren, valueSummary)
+import Pretty.Explanation.Doc (Doc(..), text)
+import Pretty.Explanation.Doc as Doc
 import Explanation.Rule as R
 import Explanation (Explanation(..), holes)
-import Util ((×))
+import Util (type (×), (×))
 import Util.Map (get)
 import Util.Pair (Pair(..))
-import Val (Val(..))
+import Util.Set (size)
+import Val (DictRep(..), ForeignOp(..), MatrixRep(..), Val(..))
 import Val as V
 
 resultSummary :: forall s. DepGraph Val s -> Vertex -> Maybe String
@@ -78,7 +78,7 @@ renderExplanationTree g explanations selected =
     -- Assign labels and collect their child rows from the same premise occurrences.
     renderNode expl =
         let
-            doc = explanationDoc (bindingText g) Premise expl
+            doc = explanationDoc (bindingText g) expl
             { accum: { children, next }, value } = mapAccumL addChild { children: Nil, next: 1 } doc
             numbered = next > 2
             rows = List.reverse children <#> \child -> if numbered then child else child { marker = "" }
@@ -119,13 +119,11 @@ bindingText g a name = text case Map.lookup a g.vals of
             _ -> name <> "{" <> valueSummary value <> "}"
         Nothing -> name
 
-explanationDoc :: forall v hole. (Vertex -> String -> Doc hole) -> (Vertex -> Doc hole) -> Explanation v -> Doc hole
-explanationDoc binding renderHole = case _ of
-    Hole ref -> renderHole ref
-    Rule ref rule -> ruleText ref 0 rule
+explanationDoc :: forall v. (Vertex -> String -> Doc Vertex) -> Explanation v -> Doc Vertex
+explanationDoc binding = render 0
     where
-    render :: Int -> Explanation v -> Doc hole
-    render _ (Hole ref) = renderHole ref
+    render :: Int -> Explanation v -> Doc Vertex
+    render _ (Hole ref) = Premise ref
     render context (Rule ref rule) = ruleText ref context rule
 
     ruleText ref context = case _ of
@@ -195,7 +193,7 @@ explanationDoc binding renderHole = case _ of
         R.Closure function arguments body ->
             parenthesise (context > 10)
                 ( call function arguments <>
-                      executionRegion " " calleeBody body
+                      executionRegion " " CalleeBody body
                 )
         -- Fluid desugars infix |quot| into this primitive application.
         R.Primitive "quot" _ (left : right : Nil) ->
@@ -209,13 +207,11 @@ explanationDoc binding renderHole = case _ of
 
     call function arguments = render 110 function <> text " " <> argumentsText arguments
 
-    calleeBody = CalleeBody
-
     argumentsText = case _ of
         argument : Nil -> render 110 argument
         arguments -> collection "(" ")" (render 0 <$> arguments)
 
-    collection :: forall f. Foldable f => String -> String -> f (Doc hole) -> Doc hole
+    collection :: forall f. Foldable f => String -> String -> f (Doc Vertex) -> Doc Vertex
     collection open close elements = Delimited open close (Array.fromFoldable elements)
 
     iteration expl = executionRegion "" identity expl
@@ -278,9 +274,7 @@ explanationDoc binding renderHole = case _ of
 
     statementSeparator = text "\n"
 
-    branchBody body =
-        let rendered = render 0 body
-        in Body rendered
+    branchBody body = Body (render 0 body)
 
     qualifierText = case _ of
         R.GeneratorTrace value branches ->
@@ -317,3 +311,55 @@ comma = Join ", " <<< Array.fromFoldable
 -- These fragments are retained source syntax, not executed premises.
 source :: forall hole. E.Expr -> Doc hole
 source expression = text ("(" <> prettyP expression <> ")")
+
+type TreePosition = { linePrefix :: String, childPrefix :: String }
+
+positionChildren :: forall a. String -> List a -> List (TreePosition × a)
+positionChildren prefix = foldr position Nil
+    where
+    position node Nil = ({ linePrefix: prefix <> "└─ ", childPrefix: prefix <> "   " } × node) : Nil
+    position node siblings = ({ linePrefix: prefix <> "├─ ", childPrefix: prefix <> "│  " } × node) : siblings
+
+valueSummary :: forall a. Val a -> String
+valueSummary = preview 2
+    where
+    preview depth (Val _ value) = abbreviate 64 case value of
+        V.Lit literal -> literalSummary literal
+        V.List values -> sequencePreview depth "[" "]" values
+        V.Tuple values -> sequencePreview depth "(" (if Array.length values == 1 then ",)" else ")") values
+        V.Obj name fields -> "<" <> abbreviate 24 (dottedName name) <> "; " <> show (List.length fields) <> " fields>"
+        V.Dictionary (DictRep entries) -> "<dict; " <> show (size entries) <> " entries>"
+        V.Matrix (MatrixRep (_ × height × width)) -> "<matrix " <> dimension height <> "x" <> dimension width <> ">"
+        V.Fun (V.Closure _ _ _) -> "<closure>"
+        V.Fun (V.Prim (ForeignOp (name × _))) -> "<primitive " <> abbreviate 32 name <> ">"
+        V.Fun (V.Partial _ args) -> "<partial; " <> show (List.length args) <> " supplied>"
+        V.Fun (V.Type _) -> "<constructor>"
+        V.Opaque name -> "<opaque " <> abbreviate 32 (dottedName name) <> ">"
+        V.Module name -> "<module " <> abbreviate 32 (dottedName name) <> ">"
+        V.Unbound -> "<unbound>"
+        V.TypeAlias _ _ -> "<type alias>"
+
+    sequencePreview depth opening closing values = opening <> contents <> closing <> suffix
+        where
+        count = Array.length values
+        suffix = if count > 3 || depth <= 0 then " (" <> show count <> " items)" else ""
+        contents
+            | count == 0 = ""
+            | depth <= 0 = "…"
+            | otherwise = joinWith ", "
+                ( map (preview (depth - 1)) (Array.take 3 values)
+                    <> if count > 3 then [ "…" ] else []
+                )
+
+    dimension (Val _ (V.Lit (Int n))) = show n
+    dimension _ = "?"
+
+literalSummary :: Literal -> String
+literalSummary (Str value) = show (abbreviate 24 value)
+literalSummary literal = prettyP literal
+
+abbreviate :: Int -> String -> String
+abbreviate limit value =
+   if String.length prefix > limit then String.take (limit - 1) prefix <> "…" else prefix
+   where
+   prefix = String.take (limit + 1) value

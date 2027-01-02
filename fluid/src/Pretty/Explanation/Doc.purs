@@ -1,4 +1,4 @@
-module Pretty.Trace.Doc (Doc(..), text, render) where
+module Pretty.Explanation.Doc (Doc(..), text, render) where
 
 import Prelude
 import Control.Apply (lift2)

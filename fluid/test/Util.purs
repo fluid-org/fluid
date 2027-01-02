@@ -26,7 +26,7 @@ import Module (Config, prepConfig, throwParseFailure)
 import Parse (parseProgram)
 import Path (Path, Vertex)
 import Pretty (class Pretty, compare, prettyP)
-import Pretty.Trace.Collapsed (renderExplanationTree)
+import Pretty.Explanation (renderExplanationTree)
 import SExpr (Stmt) as SE
 import Test.Benchmark.Util (BenchRow, benchmark, divRow, recordDepGraphSize, recordVisibleGraphSize)
 import Test.Util.Debug (timing)

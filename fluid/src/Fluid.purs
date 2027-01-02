@@ -42,7 +42,7 @@ import Options.Applicative.Builder (info)
 import Parse (parseModule, parseProgram)
 import Path (Vertex)
 import Pretty (prettyP)
-import Pretty.Trace.Collapsed (renderExplanationTree)
+import Pretty.Explanation (renderExplanationTree)
 import Expr (Module) as E
 import SExpr (Import(..)) as S
 import Explanation.Compose (compose)
